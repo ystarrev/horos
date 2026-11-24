@@ -88,8 +88,6 @@ extern NSString* const OsirixSyncNotification;
 extern NSString* const OsirixAddROINotification;
 extern NSString* const OsirixLabelGLFontChangeNotification;
 extern NSString* const OsirixUpdateViewNotification;
-extern NSString* const KFSplitViewDidCollapseSubviewNotification;
-extern NSString* const KFSplitViewDidExpandSubviewNotification;
 extern NSString* const OsiriXLogEvent;
 
 extern NSString* const OsirixActiveLocalDatabaseDidChangeNotification;

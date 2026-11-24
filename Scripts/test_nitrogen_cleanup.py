@@ -9,12 +9,38 @@ import unittest
 from test_macos_baseline import ROOT, project_objects
 
 
-PROJECTS = ("Horos.xcodeproj/project.pbxproj",
-            "Nitrogen/Nitrogen.xcodeproj/project.pbxproj")
+PROJECTS = ("Horos.xcodeproj/project.pbxproj",)
 RETIRED = ("N2CSV", "N2Pair", "N2SingletonObject", "N2Task", "NSURL+N2", "NSMutableDictionary+N2")
 
 
 class NitrogenCleanupTests(unittest.TestCase):
+    def test_standalone_framework_project_and_private_metadata_are_removed(self):
+        for name in ("Nitrogen.xcodeproj", "Info.plist", "Sources/Nitrogen.pch", "Unit Tests"):
+            self.assertFalse((ROOT / "Nitrogen" / name).exists(), name)
+        self.assertTrue((ROOT / "Nitrogen/README.md").is_file())
+
+    def test_active_projects_schemes_and_scripts_do_not_use_the_standalone_framework(self):
+        retired = re.compile(r"Nitrogen\.xcodeproj|Nitrogen\.framework|Nitrogen\.pch|"
+                             r"Nitrogen/(?:Info\.plist|Unit Tests)")
+        for directory in (ROOT / "Horos.xcodeproj", ROOT / "Scripts", ROOT / "Horos/Scripts"):
+            for path in directory.rglob("*"):
+                if path.suffix in (".pbxproj", ".xcscheme", ".xcworkspacedata", ".sh", ".xcconfig"):
+                    self.assertNotRegex(path.read_text(), retired, str(path))
+
+    def test_popup_arrows_remain_bundled_once_for_the_retained_control(self):
+        objects = project_objects(PROJECTS[0])
+        target = next(obj for obj in objects.values()
+                      if obj.get("isa") == "PBXNativeTarget" and obj.get("name") == "Horos")
+        resources = [objects[objects[file]["fileRef"]].get("path")
+                     for key in target["buildPhases"]
+                     if objects[key]["isa"] == "PBXResourcesBuildPhase"
+                     for file in objects[key]["files"]]
+        path = "Nitrogen/Resources/PopUpArrows.png"
+        self.assertEqual(resources.count(path), 1)
+        self.assertTrue((ROOT / path).is_file())
+        control = (ROOT / "Nitrogen/Sources/N2PopUpButton.mm").read_text()
+        self.assertIn('pathForResource:@"PopUpArrows" ofType:@"png"', control)
+
     def test_retired_helpers_have_no_files_callers_or_project_references(self):
         pattern = re.compile(r"\b(?:" + "|".join(map(re.escape, RETIRED)) + r")\b")
         for name in RETIRED:

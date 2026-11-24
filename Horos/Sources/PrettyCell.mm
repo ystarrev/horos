@@ -36,9 +36,157 @@
  ============================================================================*/
 
 #import "PrettyCell.h"
+#include <math.h>
 #import "NSString+N2.h"
 #import "N2Operators.h"
 #import "N2Debug.h"
+
+@interface NSObject (HorosSidebarPresentation)
+- (void)sidebarTableViewNeedsPresentationUpdate:(NSTableView *)table;
+@end
+
+@implementation HorosSidebarCellView
+@synthesize countField = _countField, maximumImageSize = _maximumImageSize;
+
+- (instancetype)initWithFrame:(NSRect)frame
+{
+    if ((self = [super initWithFrame:frame]))
+    {
+        self.clipsToBounds = YES;
+        self.wantsLayer = YES;
+        self.canDrawSubviewsIntoLayer = NO;
+        _maximumImageSize = 16;
+        NSTextField *title = [[[NSTextField alloc] initWithFrame:NSZeroRect] autorelease];
+        _countField = [[[NSTextField alloc] initWithFrame:NSZeroRect] autorelease];
+        for (NSTextField *label in @[title, _countField])
+        {
+            label.editable = NO;
+            label.selectable = NO;
+            label.bordered = NO;
+            label.drawsBackground = NO;
+            label.usesSingleLineMode = YES;
+            label.font = [NSFont systemFontOfSize:12];
+            [self addSubview:label];
+        }
+        title.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        _countField.alignment = NSTextAlignmentRight;
+        _countField.lineBreakMode = NSLineBreakByTruncatingHead;
+        self.textField = title;
+        NSImageView *image = [[[NSImageView alloc] initWithFrame:NSZeroRect] autorelease];
+        image.imageScaling = NSImageScaleProportionallyUpOrDown;
+        [self addSubview:image];
+        self.imageView = image;
+    }
+    return self;
+}
+
+- (void)updateSelectionColors
+{
+    NSView *row = self.superview;
+    while (row && ![row isKindOfClass:NSTableRowView.class]) row = row.superview;
+    if ([(NSTableRowView *)row isSelected])
+    {
+        NSColor *color = self.backgroundStyle == NSBackgroundStyleEmphasized ? NSColor.alternateSelectedControlTextColor : NSColor.unemphasizedSelectedTextColor;
+        self.textField.textColor = color;
+        _countField.textColor = color;
+    }
+    else
+    {
+        self.textField.textColor = NSColor.labelColor;
+        _countField.textColor = NSColor.secondaryLabelColor;
+    }
+}
+
+- (void)setBackgroundStyle:(NSBackgroundStyle)style
+{
+    [super setBackgroundStyle:style];
+    [self updateSelectionColors];
+}
+
+- (void)setMaximumImageSize:(CGFloat)size
+{
+    _maximumImageSize = size;
+    self.needsLayout = YES;
+}
+
+- (void)viewDidMoveToSuperview
+{
+    [super viewDidMoveToSuperview];
+    [self updateSelectionColors];
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    [self updateSelectionColors];
+}
+
+- (void)layout
+{
+    [super layout];
+    CGFloat width = NSWidth(self.bounds), height = NSHeight(self.bounds);
+    CGFloat imageSize = MIN(_maximumImageSize, MAX(0, height - 2));
+    BOOL hasImage = self.imageView.image != nil;
+    self.imageView.hidden = !hasImage;
+    self.imageView.frame = NSMakeRect(2, (height - imageSize) / 2, imageSize, imageSize);
+    CGFloat left = hasImage ? imageSize + 6 : 4;
+    NSFont *font = self.textField.font;
+    CGFloat textHeight = MIN(height, ceil(font.ascender - font.descender + font.leading) + 2);
+    CGFloat countWidth = _countField.stringValue.length ? ceil([_countField.stringValue sizeWithAttributes:@{NSFontAttributeName: _countField.font}].width) : 0;
+    countWidth = MIN(countWidth, MAX(0, width - left - 20));
+    _countField.hidden = countWidth == 0;
+    _countField.frame = NSMakeRect(MAX(0, width - countWidth - 4), (height - textHeight) / 2, countWidth, textHeight);
+    self.textField.frame = NSMakeRect(left, (height - textHeight) / 2, MAX(0, width - left - countWidth - (countWidth ? 8 : 4)), textHeight);
+    [self updateSelectionColors];
+}
+
+- (void)resizeSubviewsWithOldSize:(NSSize)size
+{
+    [super resizeSubviewsWithOldSize:size];
+    self.needsLayout = YES;
+}
+
+- (NSView *)hitTest:(NSPoint)point
+{
+    NSView *hit = [super hitTest:point];
+    if (!hit) return nil;
+    NSView *table = self.superview;
+    while (table && ![table isKindOfClass:NSTableView.class]) table = table.superview;
+    return table ?: hit;
+}
+@end
+
+@implementation HorosBrowserSidebarTableView
+- (void)awakeFromNib
+{
+    [super awakeFromNib];
+    self.enclosingScrollView.wantsLayer = YES;
+    self.wantsLayer = YES;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(sidebarSystemColorsDidChange:) name:NSSystemColorsDidChangeNotification object:nil];
+}
+
+- (void)schedulePresentationUpdate
+{
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(updateSidebarPresentation) object:nil];
+    [self performSelector:@selector(updateSidebarPresentation) withObject:nil afterDelay:0 inModes:@[NSRunLoopCommonModes]];
+}
+
+- (void)updateSidebarPresentation
+{
+    if ([self.delegate respondsToSelector:@selector(sidebarTableViewNeedsPresentationUpdate:)])
+        [(id)self.delegate sidebarTableViewNeedsPresentationUpdate:self];
+}
+- (void)setRowHeight:(CGFloat)height { [super setRowHeight:height]; [self schedulePresentationUpdate]; }
+- (void)viewDidChangeEffectiveAppearance { [super viewDidChangeEffectiveAppearance]; [self schedulePresentationUpdate]; }
+- (void)sidebarSystemColorsDidChange:(NSNotification *)notification { [self schedulePresentationUpdate]; }
+- (void)dealloc
+{
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(updateSidebarPresentation) object:nil];
+    [super dealloc];
+}
+@end
+
 @interface PrettyCell ()
 
 @property(readwrite,retain) NSMutableArray* rightSubviews;

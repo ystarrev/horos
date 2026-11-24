@@ -228,6 +228,7 @@
 		59F5F4EC11F485CC0047A90D /* BrowserController+Activity.h in Headers */ = {isa = PBXBuildFile; fileRef = 59F5F4EA11F485CC0047A90D /* BrowserController+Activity.h */; };
 		59F5F4ED11F485CC0047A90D /* BrowserController+Activity.mm in Sources */ = {isa = PBXBuildFile; fileRef = 59F5F4EB11F485CC0047A90D /* BrowserController+Activity.mm */; };
 		5F200F8024292385003EC23E /* dciodvfy in Resources */ = {isa = PBXBuildFile; fileRef = 844003990E8CF99500A00EBD /* dciodvfy */; };
+		A61F7200000000000000000B /* dciodvfy.LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = A61F7200000000000000000A /* dciodvfy.LICENSE.txt */; };
 		5FCC11EE2423CEB00039EE8F /* DICOMValidator in Resources */ = {isa = PBXBuildFile; fileRef = AB724FF60ADE6ECB00A212A0 /* DICOMValidator */; };
 		5FCC11EF2423D0220039EE8F /* dcmdump in Resources */ = {isa = PBXBuildFile; fileRef = ABBB639D0635874D00D9531F /* dcmdump */; };
 		5FCC11F22423D0220039EE8F /* dicom.dic in Resources */ = {isa = PBXBuildFile; fileRef = ABBB639E0635874D00D9531F /* dicom.dic */; };
@@ -250,8 +251,6 @@
 		71512E9E15234F6B00B87012 /* DiscMountedAskTheUserDialogController.m in Sources */ = {isa = PBXBuildFile; fileRef = 71512E9C15234F6B00B87012 /* DiscMountedAskTheUserDialogController.m */; };
 		7154B80F14ED5402000EF7E4 /* N2Stuff.h in Headers */ = {isa = PBXBuildFile; fileRef = 7154B80E14ED5402000EF7E4 /* N2Stuff.h */; };
 		718416071654022400180467 /* DownArrowGreyRev.pdf in Resources */ = {isa = PBXBuildFile; fileRef = 718416061654022400180467 /* DownArrowGreyRev.pdf */; };
-		7188E85616301A61006105BE /* KBPopUpToolbarItem.h in Headers */ = {isa = PBXBuildFile; fileRef = 7188E85416301A61006105BE /* KBPopUpToolbarItem.h */; };
-		7188E85816301A61006105BE /* KBPopUpToolbarItem.m in Sources */ = {isa = PBXBuildFile; fileRef = 7188E85516301A61006105BE /* KBPopUpToolbarItem.m */; };
 		71A28B771637F0D200489F2A /* DCMWaveform.h in Headers */ = {isa = PBXBuildFile; fileRef = 71A28B751637F0D200489F2A /* DCMWaveform.h */; };
 		71A28B791637F0D200489F2A /* DCMWaveform.m in Sources */ = {isa = PBXBuildFile; fileRef = 71A28B761637F0D200489F2A /* DCMWaveform.m */; };
 		71AD67481FC4248100A1E2F8 /* BlackBody.plist in Resources */ = {isa = PBXBuildFile; fileRef = 71E6C0881FB5995100FF75B6 /* BlackBody.plist */; };
@@ -371,8 +370,6 @@
 		9966A1A71AE09D5D00F2D81A /* DiskArbitration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9966A1A61AE09D5D00F2D81A /* DiskArbitration.framework */; };
 		9966A1AB1AE09D7C00F2D81A /* Quartz.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9966A1AA1AE09D7C00F2D81A /* Quartz.framework */; };
 		9980BA351FF545BC001D7779 /* COPYING.LESSER in Resources */ = {isa = PBXBuildFile; fileRef = 9980BA341FF545BC001D7779 /* COPYING.LESSER */; };
-		998309111BB62D4100CAB197 /* JRSwizzle.h in Headers */ = {isa = PBXBuildFile; fileRef = 9983090F1BB62D4100CAB197 /* JRSwizzle.h */; };
-		998309121BB62D4100CAB197 /* JRSwizzle.m in Sources */ = {isa = PBXBuildFile; fileRef = 998309101BB62D4100CAB197 /* JRSwizzle.m */; };
 		998B52E21AE0890300D317CF /* Horos.sdef in Resources */ = {isa = PBXBuildFile; fileRef = 998B52E11AE0890300D317CF /* Horos.sdef */; };
 		998B52E41AE0893D00D317CF /* Horos.icns in Resources */ = {isa = PBXBuildFile; fileRef = 998B52E31AE0893D00D317CF /* Horos.icns */; };
 		999B0B681BB7309200AF018A /* Osirix.icns in Resources */ = {isa = PBXBuildFile; fileRef = 9966A1AF1AE09FFE00F2D81A /* Osirix.icns */; };
@@ -473,8 +470,6 @@
 		A9C63A9C09BD7C5D00E312AE /* cerveau_icon.jpg in Resources */ = {isa = PBXBuildFile; fileRef = A9C63A9B09BD7C5D00E312AE /* cerveau_icon.jpg */; };
 		A9D18CE60F65120000476DBD /* RotateAxisCursor.png in Resources */ = {isa = PBXBuildFile; fileRef = A9D18CE50F65120000476DBD /* RotateAxisCursor.png */; };
 		A9E7042709B89E1C00971B6E /* BonesRemovalCursor.tif in Resources */ = {isa = PBXBuildFile; fileRef = A9E7042609B89E1C00971B6E /* BonesRemovalCursor.tif */; };
-		A9EDB2CF091A473E00EE86AF /* KFSplitView.h in Headers */ = {isa = PBXBuildFile; fileRef = A9EDB2CD091A473E00EE86AF /* KFSplitView.h */; };
-		A9EDB2D0091A473E00EE86AF /* KFSplitView.m in Sources */ = {isa = PBXBuildFile; fileRef = A9EDB2CE091A473E00EE86AF /* KFSplitView.m */; };
 		A9EFC40A15C6CBD6000D1179 /* Export.pdf in Resources */ = {isa = PBXBuildFile; fileRef = A9EFC40915C6CBD6000D1179 /* Export.pdf */; };
 		A9EFC40D15C6CBE3000D1179 /* Import.pdf in Resources */ = {isa = PBXBuildFile; fileRef = A9EFC40C15C6CBE3000D1179 /* Import.pdf */; };
 		A9F2E559092227A400055899 /* DarkWindow.h in Headers */ = {isa = PBXBuildFile; fileRef = A9F2E557092227A400055899 /* DarkWindow.h */; };
@@ -589,9 +584,9 @@
 		AB7D0BB60615F94D00890872 /* ROI.m in Sources */ = {isa = PBXBuildFile; fileRef = AB7D0BB40615F94D00890872 /* ROI.m */; };
 		AB85C65D0BFADA9500C4B52E /* FileIcon.tif in Resources */ = {isa = PBXBuildFile; fileRef = AB85C65B0BFADA9500C4B52E /* FileIcon.tif */; };
 		AB87FA7A0C06BEB200CD2976 /* nifti1.h in Headers */ = {isa = PBXBuildFile; fileRef = AB87FA750C06BEB200CD2976 /* nifti1.h */; };
-		AB87FA7B0C06BEB200CD2976 /* nifti1_io.c in Sources */ = {isa = PBXBuildFile; fileRef = AB87FA760C06BEB200CD2976 /* nifti1_io.c */; };
+		AB87FA7B0C06BEB200CD2976 /* nifti1_io.c in Sources */ = {isa = PBXBuildFile; fileRef = AB87FA760C06BEB200CD2976 /* nifti1_io.c */; settings = {COMPILER_FLAGS = "-Wno-unused-variable"; }; };
 		AB87FA7C0C06BEB200CD2976 /* nifti1_io.h in Headers */ = {isa = PBXBuildFile; fileRef = AB87FA770C06BEB200CD2976 /* nifti1_io.h */; };
-		AB87FA7D0C06BEB200CD2976 /* znzlib.c in Sources */ = {isa = PBXBuildFile; fileRef = AB87FA780C06BEB200CD2976 /* znzlib.c */; };
+		AB87FA7D0C06BEB200CD2976 /* znzlib.c in Sources */ = {isa = PBXBuildFile; fileRef = AB87FA780C06BEB200CD2976 /* znzlib.c */; settings = {COMPILER_FLAGS = "-Wno-unused-variable"; }; };
 		AB87FA7E0C06BEB200CD2976 /* znzlib.h in Headers */ = {isa = PBXBuildFile; fileRef = AB87FA790C06BEB200CD2976 /* znzlib.h */; };
 		A61F71000000000000000001 /* nifti1_io_version.h in Headers */ = {isa = PBXBuildFile; fileRef = A61F71000000000000000003 /* nifti1_io_version.h */; };
 		A61F71000000000000000002 /* znzlib_version.h in Headers */ = {isa = PBXBuildFile; fileRef = A61F71000000000000000004 /* znzlib_version.h */; };
@@ -757,12 +752,8 @@
 		CE52264F077C48D900EED851 /* Sync.pdf in Resources */ = {isa = PBXBuildFile; fileRef = CE522648077C48D900EED851 /* Sync.pdf */; };
 		CE5487410989346800CF4C60 /* BrushPalette.tif in Resources */ = {isa = PBXBuildFile; fileRef = CE5487400989346800CF4C60 /* BrushPalette.tif */; };
 		CE54877A0989363200CF4C60 /* Brush.tif in Resources */ = {isa = PBXBuildFile; fileRef = CE5487790989363200CF4C60 /* Brush.tif */; };
-		CE594409155E3838007BDF5B /* NSApplication-Dock.h in Headers */ = {isa = PBXBuildFile; fileRef = CE594403155E3838007BDF5B /* NSApplication-Dock.h */; };
-		CE59440A155E3838007BDF5B /* NSApplication-Dock.m in Sources */ = {isa = PBXBuildFile; fileRef = CE594404155E3838007BDF5B /* NSApplication-Dock.m */; };
 		CE59440B155E3838007BDF5B /* NSString+SymlinksAndAliases.h in Headers */ = {isa = PBXBuildFile; fileRef = CE594405155E3838007BDF5B /* NSString+SymlinksAndAliases.h */; };
 		CE59440C155E3838007BDF5B /* NSString+SymlinksAndAliases.m in Sources */ = {isa = PBXBuildFile; fileRef = CE594406155E3838007BDF5B /* NSString+SymlinksAndAliases.m */; };
-		CE59440D155E3838007BDF5B /* PFMoveApplication.h in Headers */ = {isa = PBXBuildFile; fileRef = CE594407155E3838007BDF5B /* PFMoveApplication.h */; };
-		CE59440E155E3838007BDF5B /* PFMoveApplication.m in Sources */ = {isa = PBXBuildFile; fileRef = CE594408155E3838007BDF5B /* PFMoveApplication.m */; };
 		CE5D33B509E1C26400CC6884 /* add-large.tif in Resources */ = {isa = PBXBuildFile; fileRef = CE5D33B309E1C26400CC6884 /* add-large.tif */; };
 		CE5D33B609E1C26400CC6884 /* minus-large.tif in Resources */ = {isa = PBXBuildFile; fileRef = CE5D33B409E1C26400CC6884 /* minus-large.tif */; };
 		CE6C77ED09739B3100F951C2 /* Rotate3DCursor.tif in Resources */ = {isa = PBXBuildFile; fileRef = CE6C77EB09739B3100F951C2 /* Rotate3DCursor.tif */; };
@@ -1214,8 +1205,6 @@
 		71512E9C15234F6B00B87012 /* DiscMountedAskTheUserDialogController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = DiscMountedAskTheUserDialogController.m; sourceTree = "<group>"; };
 		7154B80E14ED5402000EF7E4 /* N2Stuff.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = N2Stuff.h; path = Nitrogen/Sources/N2Stuff.h; sourceTree = SOURCE_ROOT; };
 		718416061654022400180467 /* DownArrowGreyRev.pdf */ = {isa = PBXFileReference; lastKnownFileType = image.pdf; path = DownArrowGreyRev.pdf; sourceTree = "<group>"; };
-		7188E85416301A61006105BE /* KBPopUpToolbarItem.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = KBPopUpToolbarItem.h; path = Nitrogen/Sources/KBPopUpToolbarItem.h; sourceTree = SOURCE_ROOT; };
-		7188E85516301A61006105BE /* KBPopUpToolbarItem.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = KBPopUpToolbarItem.m; path = Nitrogen/Sources/KBPopUpToolbarItem.m; sourceTree = SOURCE_ROOT; };
 		719D3F231FB46737004CFB27 /* AppKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppKit.framework; path = System/Library/Frameworks/AppKit.framework; sourceTree = SDKROOT; };
 		719D3F251FB46738004CFB27 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		71A28B751637F0D200489F2A /* DCMWaveform.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = DCMWaveform.h; path = Horos/Sources/DCMWaveform.h; sourceTree = SOURCE_ROOT; };
@@ -1313,6 +1302,9 @@
 		841722AF10D90595001A833F /* DDKeychain.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = DDKeychain.m; path = Horos/Sources/DDKeychain.m; sourceTree = SOURCE_ROOT; };
 		C0C0A0000000000000000001 /* DDKeychain.LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = DDKeychain.LICENSE.txt; path = Horos/Sources/DDKeychain.LICENSE.txt; sourceTree = SOURCE_ROOT; };
 		844003990E8CF99500A00EBD /* dciodvfy */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; name = dciodvfy; path = ../../Binaries/dciodvfy; sourceTree = "<group>"; };
+		A61F72000000000000000008 /* dciodvfy.UPSTREAM.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = dciodvfy.UPSTREAM.json; path = Binaries/dciodvfy.UPSTREAM.json; sourceTree = SOURCE_ROOT; };
+		A61F72000000000000000009 /* dciodvfy.README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; name = dciodvfy.README.md; path = Binaries/dciodvfy.README.md; sourceTree = SOURCE_ROOT; };
+		A61F7200000000000000000A /* dciodvfy.LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = dciodvfy.LICENSE.txt; path = Binaries/dciodvfy.LICENSE.txt; sourceTree = SOURCE_ROOT; };
 		848327AA15ED08F3003BAEEB /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/CustomIntervalPanel.xib; sourceTree = "<group>"; };
 		8483ABA50E1BE33900C21B31 /* crossCursor.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; name = crossCursor.tif; path = Cursors/crossCursor.tif; sourceTree = "<group>"; };
 		848CE28E145AC9AE00BEB249 /* curvedPath.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = curvedPath.icns; sourceTree = "<group>"; };
@@ -1352,8 +1344,6 @@
 		9966A1AA1AE09D7C00F2D81A /* Quartz.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Quartz.framework; path = System/Library/Frameworks/Quartz.framework; sourceTree = SDKROOT; };
 		9966A1AF1AE09FFE00F2D81A /* Osirix.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = Osirix.icns; sourceTree = "<group>"; };
 		9980BA341FF545BC001D7779 /* COPYING.LESSER */ = {isa = PBXFileReference; lastKnownFileType = text; path = COPYING.LESSER; sourceTree = "<group>"; };
-		9983090F1BB62D4100CAB197 /* JRSwizzle.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = JRSwizzle.h; sourceTree = "<group>"; };
-		998309101BB62D4100CAB197 /* JRSwizzle.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = JRSwizzle.m; sourceTree = "<group>"; };
 		998B52E11AE0890300D317CF /* Horos.sdef */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xml; path = Horos.sdef; sourceTree = "<group>"; };
 		998B52E31AE0893D00D317CF /* Horos.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = Horos.icns; sourceTree = "<group>"; };
 		99C0EE22202A70CB00D88E8D /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
@@ -1466,8 +1456,6 @@
 		A9C63A9B09BD7C5D00E312AE /* cerveau_icon.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = cerveau_icon.jpg; sourceTree = "<group>"; };
 		A9D18CE50F65120000476DBD /* RotateAxisCursor.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = RotateAxisCursor.png; sourceTree = "<group>"; };
 		A9E7042609B89E1C00971B6E /* BonesRemovalCursor.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = BonesRemovalCursor.tif; sourceTree = "<group>"; };
-		A9EDB2CD091A473E00EE86AF /* KFSplitView.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = KFSplitView.h; sourceTree = "<group>"; };
-		A9EDB2CE091A473E00EE86AF /* KFSplitView.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = KFSplitView.m; sourceTree = "<group>"; };
 		A9EFC40915C6CBD6000D1179 /* Export.pdf */ = {isa = PBXFileReference; lastKnownFileType = image.pdf; path = Export.pdf; sourceTree = "<group>"; };
 		A9EFC40C15C6CBE3000D1179 /* Import.pdf */ = {isa = PBXFileReference; lastKnownFileType = image.pdf; path = Import.pdf; sourceTree = "<group>"; };
 		A9F2E557092227A400055899 /* DarkWindow.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = DarkWindow.h; sourceTree = "<group>"; };
@@ -1759,12 +1747,8 @@
 		CE522648077C48D900EED851 /* Sync.pdf */ = {isa = PBXFileReference; lastKnownFileType = image.pdf; path = Sync.pdf; sourceTree = "<group>"; };
 		CE5487400989346800CF4C60 /* BrushPalette.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = BrushPalette.tif; sourceTree = "<group>"; };
 		CE5487790989363200CF4C60 /* Brush.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = Brush.tif; sourceTree = "<group>"; };
-		CE594403155E3838007BDF5B /* NSApplication-Dock.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = "NSApplication-Dock.h"; sourceTree = "<group>"; };
-		CE594404155E3838007BDF5B /* NSApplication-Dock.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = "NSApplication-Dock.m"; sourceTree = "<group>"; };
-		CE594405155E3838007BDF5B /* NSString+SymlinksAndAliases.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = "NSString+SymlinksAndAliases.h"; sourceTree = "<group>"; };
-		CE594406155E3838007BDF5B /* NSString+SymlinksAndAliases.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = "NSString+SymlinksAndAliases.m"; sourceTree = "<group>"; };
-		CE594407155E3838007BDF5B /* PFMoveApplication.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PFMoveApplication.h; sourceTree = "<group>"; };
-		CE594408155E3838007BDF5B /* PFMoveApplication.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = PFMoveApplication.m; sourceTree = "<group>"; };
+		CE594405155E3838007BDF5B /* NSString+SymlinksAndAliases.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = "NSString+SymlinksAndAliases.h"; path = "Horos/Sources/NSString+SymlinksAndAliases.h"; sourceTree = SOURCE_ROOT; };
+		CE594406155E3838007BDF5B /* NSString+SymlinksAndAliases.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = "NSString+SymlinksAndAliases.m"; path = "Horos/Sources/NSString+SymlinksAndAliases.m"; sourceTree = SOURCE_ROOT; };
 		CE5D33B309E1C26400CC6884 /* add-large.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = "add-large.tif"; sourceTree = "<group>"; };
 		CE5D33B409E1C26400CC6884 /* minus-large.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = "minus-large.tif"; sourceTree = "<group>"; };
 		CE6C77EB09739B3100F951C2 /* Rotate3DCursor.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; name = Rotate3DCursor.tif; path = Cursors/Rotate3DCursor.tif; sourceTree = "<group>"; };
@@ -2277,6 +2261,9 @@
 				CECDBE690C95467B006B11A5 /* AnnotationsDefault.plist */,
 				CE897DD30C21D951005C669E /* texture.tif */,
 				844003990E8CF99500A00EBD /* dciodvfy */,
+				A61F72000000000000000008 /* dciodvfy.UPSTREAM.json */,
+				A61F72000000000000000009 /* dciodvfy.README.md */,
+				A61F7200000000000000000A /* dciodvfy.LICENSE.txt */,
 				A95B98AA0A6E65C900E476D4 /* QTExportPatientsTemplate.html */,
 				A95B98AB0A6E65C900E476D4 /* QTExportStudiesTemplate.html */,
 				A926BFC80A76577600F1B366 /* QTExportSeriesTemplate.html */,
@@ -2539,8 +2526,6 @@
 		AB10FAC91129338A009EB238 /* UI Controls */ = {
 			isa = PBXGroup;
 			children = (
-				7188E85416301A61006105BE /* KBPopUpToolbarItem.h */,
-				7188E85516301A61006105BE /* KBPopUpToolbarItem.m */,
 				5997899411B7B4A0002DB107 /* N2AdaptiveBox.h */,
 				5997899511B7B4A0002DB107 /* N2AdaptiveBox.mm */,
 				AB10FACC1129338A009EB238 /* N2Button.h */,
@@ -2709,11 +2694,10 @@
 				994FABEE1CEBF25800980A15 /* OnOffSwitchControl.m */,
 				994FABEF1CEBF25800980A15 /* OnOffSwitchControlCell.h */,
 				994FABF01CEBF25800980A15 /* OnOffSwitchControlCell.m */,
-				9983090F1BB62D4100CAB197 /* JRSwizzle.h */,
-				998309101BB62D4100CAB197 /* JRSwizzle.m */,
 				849B44BA1552B2D800194728 /* OsiriXNotificationCenter.m */,
 				597BB92F12A7E0F200D0A172 /* NSUserDefaults+OsiriX.h */,
-				CE594401155E382B007BDF5B /* LetsMoveAndDock */,
+				CE594405155E3838007BDF5B /* NSString+SymlinksAndAliases.h */,
+				CE594406155E3838007BDF5B /* NSString+SymlinksAndAliases.m */,
 				597BB93012A7E0F200D0A172 /* NSUserDefaults+OsiriX.mm */,
 				59BDEF3F117DA2DF007F1F2C /* NSUserDefaultsController+OsiriX.h */,
 				59BDEF40117DA2DF007F1F2C /* NSUserDefaultsController+OsiriX.mm */,
@@ -2747,8 +2731,6 @@
 				CEA20534073A810100F0DAB7 /* Photos.m */,
 				ABB230B90C2F95DD00B38596 /* JPEGExif.h */,
 				ABB230BA0C2F95DD00B38596 /* JPEGExif.m */,
-				A9EDB2CD091A473E00EE86AF /* KFSplitView.h */,
-				A9EDB2CE091A473E00EE86AF /* KFSplitView.m */,
 				CEF0E5FF06AEF326001FF9E5 /* Mailer.h */,
 				CEF0E60006AEF326001FF9E5 /* Mailer.m */,
 				AB94E72406343D91003E4C48 /* MutableArrayCategory.h */,
@@ -3189,19 +3171,6 @@
 			name = "File Reading";
 			sourceTree = "<group>";
 		};
-		CE594401155E382B007BDF5B /* LetsMoveAndDock */ = {
-			isa = PBXGroup;
-			children = (
-				CE594403155E3838007BDF5B /* NSApplication-Dock.h */,
-				CE594404155E3838007BDF5B /* NSApplication-Dock.m */,
-				CE594405155E3838007BDF5B /* NSString+SymlinksAndAliases.h */,
-				CE594406155E3838007BDF5B /* NSString+SymlinksAndAliases.m */,
-				CE594407155E3838007BDF5B /* PFMoveApplication.h */,
-				CE594408155E3838007BDF5B /* PFMoveApplication.m */,
-			);
-			path = LetsMoveAndDock;
-			sourceTree = SOURCE_ROOT;
-		};
 		CE9DD29A086B35740058DD2A /* CoreData */ = {
 			isa = PBXGroup;
 			children = (
@@ -3532,12 +3501,10 @@
 				7EE416FB08B2615A00D4C9CC /* QueryLogController.h in Headers */,
 				BF1745D408E0C7E200822756 /* LogWindowController.h in Headers */,
 				CEE73FD408F44749002A395F /* stringNumericCompare.h in Headers */,
-				A9EDB2CF091A473E00EE86AF /* KFSplitView.h in Headers */,
 				A9F2E559092227A400055899 /* DarkWindow.h in Headers */,
 				A9F2E5E709224ED600055899 /* DarkPanel.h in Headers */,
 				BF34857A0951270C00B05AD2 /* SendController.h in Headers */,
 				7EBB31090887269B00BF6B39 /* DCMNetServiceDelegate.h in Headers */,
-				998309111BB62D4100CAB197 /* JRSwizzle.h in Headers */,
 				994FABF71CEBFB8C00980A15 /* MiddleAlignedTextFieldCell.h in Headers */,
 				994FABF31CEBF25800980A15 /* OnOffSwitchControlCell.h in Headers */,
 				BF7A835F09B8B8E70051F091 /* DICOMToNSString.h in Headers */,
@@ -3688,13 +3655,10 @@
 				714D3BB1152AE40C003EB087 /* O2ScreensPrefsView.h in Headers */,
 				714D3BC4152B2410003EB087 /* NSArray+N2.h in Headers */,
 				84D7BBE3154A941A007B5A86 /* NSNotificationCenter+N2.h in Headers */,
-				CE594409155E3838007BDF5B /* NSApplication-Dock.h in Headers */,
 				CE59440B155E3838007BDF5B /* NSString+SymlinksAndAliases.h in Headers */,
-				CE59440D155E3838007BDF5B /* PFMoveApplication.h in Headers */,
 				840C2D5E1588CE4600C4FE09 /* CustomIntervalPanel.h in Headers */,
 				CEC0BFA015A597DB0012D879 /* ComparativeCell.h in Headers */,
 				CEA4F07915AEA5FE009584C7 /* OSIPACSOnDemandPreferencePane.h in Headers */,
-				7188E85616301A61006105BE /* KBPopUpToolbarItem.h in Headers */,
 				71A28B771637F0D200489F2A /* DCMWaveform.h in Headers */,
 				71EB83C016DCB7FF00D48646 /* O2DicomPredicateEditor.h in Headers */,
 				71EB83C216DCB7FF00D48646 /* O2DicomPredicateEditorCodeStrings.h in Headers */,
@@ -3821,6 +3785,7 @@
 			files = (
 				CE1C4EF30FDA6F5300185561 /* DCMTagDictionaryCompatibility.json in Resources */,
 				5F200F8024292385003EC23E /* dciodvfy in Resources */,
+				A61F7200000000000000000B /* dciodvfy.LICENSE.txt in Resources */,
 				5FCC11EF2423D0220039EE8F /* dcmdump in Resources */,
 				5FCC11F22423D0220039EE8F /* dicom.dic in Resources */,
 				5FCC11F32423D0220039EE8F /* dsr2html in Resources */,
@@ -4135,8 +4100,13 @@
 /* Begin PBXShellScriptBuildPhase section */
 		4A2F5930078D148300C514A2 /* Unzip Binaries */ = {
 			isa = PBXShellScriptBuildPhase;
+			inputPaths = (
+				"$(PROJECT_DIR)/Binaries/dciodvfy.zip",
+				"$(PROJECT_DIR)/Horos/Scripts/Horos/Unzip.sh",
+			);
 			name = "Unzip Binaries";
 			outputPaths = (
+				"$(PROJECT_DIR)/Binaries/dciodvfy",
 				"$(DERIVED_FILE_DIR)/UnzipBinaries.stamp",
 			);
 			shellPath = /bin/sh;
@@ -4511,7 +4481,6 @@
 				7EE416FC08B2615B00D4C9CC /* QueryLogController.m in Sources */,
 				BF1745D508E0C7E200822756 /* LogWindowController.m in Sources */,
 				CEE73FD308F44749002A395F /* stringNumericCompare.m in Sources */,
-				A9EDB2D0091A473E00EE86AF /* KFSplitView.m in Sources */,
 				A9F2E55A092227A400055899 /* DarkWindow.m in Sources */,
 				A9F2E5E809224ED600055899 /* DarkPanel.m in Sources */,
 				BF34857B0951270C00B05AD2 /* SendController.m in Sources */,
@@ -4649,7 +4618,6 @@
 				59B696651337C957009356ED /* N2DirectoryEnumerator.mm in Sources */,
 				596D30BC1439BABD004EE9EC /* NSAppleScript+N2.mm in Sources */,
 				994FABF41CEBF25800980A15 /* OnOffSwitchControlCell.m in Sources */,
-				998309121BB62D4100CAB197 /* JRSwizzle.m in Sources */,
 				994FABF81CEBFB8C00980A15 /* MiddleAlignedTextFieldCell.m in Sources */,
 				994FABF21CEBF25800980A15 /* OnOffSwitchControl.m in Sources */,
 				434B461D1A19F631008CF8CF /* OPJSupport.cpp in Sources */,
@@ -4675,13 +4643,10 @@
 				714D3BC6152B2410003EB087 /* NSScreen+N2.m in Sources */,
 				84D7BBE5154A941A007B5A86 /* NSNotificationCenter+N2.mm in Sources */,
 				849B44BD1552B2D800194728 /* OsiriXNotificationCenter.m in Sources */,
-				CE59440A155E3838007BDF5B /* NSApplication-Dock.m in Sources */,
 				CE59440C155E3838007BDF5B /* NSString+SymlinksAndAliases.m in Sources */,
-				CE59440E155E3838007BDF5B /* PFMoveApplication.m in Sources */,
 				840C2D601588CE4600C4FE09 /* CustomIntervalPanel.m in Sources */,
 				CEC0BFA215A597DB0012D879 /* ComparativeCell.mm in Sources */,
 				CEA4F07715AEA5FE009584C7 /* OSIPACSOnDemandPreferencePane.m in Sources */,
-				7188E85816301A61006105BE /* KBPopUpToolbarItem.m in Sources */,
 				71A28B791637F0D200489F2A /* DCMWaveform.m in Sources */,
 				71EB83C116DCB7FF00D48646 /* O2DicomPredicateEditor.m in Sources */,
 				71EB83C316DCB7FF00D48646 /* O2DicomPredicateEditorCodeStrings.m in Sources */,
@@ -5112,7 +5077,6 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/Horos/Sources",
 					"$(PROJECT_DIR)/Nitrogen/Sources",
-					"$(PROJECT_DIR)/LetsMoveAndDock",
 					"$(PROJECT_DIR)/DCMTK/config/include",
 					"$(PROJECT_DIR)/DCMTK/dcmdata/include",
 					"$(PROJECT_DIR)/DCMTK/dcmimage/include",
@@ -5145,13 +5109,11 @@
 					"-fvisibility=default",
 					"-I$(PROJECT_DIR)/Horos/Sources",
 					"-I$(PROJECT_DIR)/Nitrogen/Sources",
-					"-I$(PROJECT_DIR)/LetsMoveAndDock",
 				);
 				OTHER_CPLUSPLUSFLAGS = (
 					"$(inherited)",
 					"-I$(PROJECT_DIR)/Horos/Sources",
 					"-I$(PROJECT_DIR)/Nitrogen/Sources",
-					"-I$(PROJECT_DIR)/LetsMoveAndDock",
 				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
@@ -5204,7 +5166,6 @@
 				USER_HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/Nitrogen/Sources",
-					"$(PROJECT_DIR)/LetsMoveAndDock",
 				);
 			};
 			name = Release;
@@ -5364,7 +5325,6 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/Horos/Sources",
 					"$(PROJECT_DIR)/Nitrogen/Sources",
-					"$(PROJECT_DIR)/LetsMoveAndDock",
 					"$(PROJECT_DIR)/DCMTK/config/include",
 					"$(PROJECT_DIR)/DCMTK/dcmdata/include",
 					"$(PROJECT_DIR)/DCMTK/dcmimage/include",
@@ -5396,13 +5356,11 @@
 					"-fvisibility=default",
 					"-I$(PROJECT_DIR)/Horos/Sources",
 					"-I$(PROJECT_DIR)/Nitrogen/Sources",
-					"-I$(PROJECT_DIR)/LetsMoveAndDock",
 				);
 				OTHER_CPLUSPLUSFLAGS = (
 					"$(inherited)",
 					"-I$(PROJECT_DIR)/Horos/Sources",
 					"-I$(PROJECT_DIR)/Nitrogen/Sources",
-					"-I$(PROJECT_DIR)/LetsMoveAndDock",
 				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
@@ -5456,7 +5414,6 @@
 				USER_HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/Nitrogen/Sources",
-					"$(PROJECT_DIR)/LetsMoveAndDock",
 				);
 			};
 			name = Debug;

@@ -38,6 +38,19 @@
 
 #import <AppKit/AppKit.h>
 
+@interface HorosSidebarCellView : NSTableCellView
+{
+    NSTextField *_countField;
+    CGFloat _maximumImageSize;
+}
+@property (nonatomic, readonly) NSTextField *countField;
+@property (nonatomic) CGFloat maximumImageSize;
+- (void)updateSelectionColors;
+@end
+
+@interface HorosBrowserSidebarTableView : NSTableView
+@end
+
 @interface PrettyCell : NSButtonCell {
     NSString* _rightText;
     NSMutableArray* _rightSubviews;

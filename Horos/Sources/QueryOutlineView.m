@@ -36,14 +36,200 @@
  ============================================================================*/
 
 #import "QueryOutlineView.h"
+#import <QuartzCore/QuartzCore.h>
 
 @interface NSObject (QueryOutlineViewHighlightEditing)
 - (void)queryOutlineView:(NSOutlineView *)outlineView toggleHighlightAtRow:(NSInteger)row;
 - (void)queryOutlineView:(NSOutlineView *)outlineView retrieveAndViewAtRow:(NSInteger)row;
+- (void)queryOutlineViewNeedsPresentationUpdate:(NSOutlineView *)outlineView;
 @end
 
+@implementation HorosQueryOutlineCellView
+@synthesize queryBackgroundColor = _queryBackgroundColor, queryTextColor = _queryTextColor, retrieveButton = _retrieveButton;
+
+- (instancetype)initWithFrame:(NSRect)frame retrieveButton:(BOOL)hasButton
+{
+    if ((self = [super initWithFrame:frame]))
+    {
+        self.clipsToBounds = YES;
+        self.wantsLayer = YES;
+        self.canDrawSubviewsIntoLayer = NO;
+        self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
+        if (hasButton)
+        {
+            _retrieveButton = [[[NSButton alloc] initWithFrame:NSZeroRect] autorelease];
+            _retrieveButton.controlSize = NSControlSizeMini;
+            _retrieveButton.bezelStyle = NSBezelStyleRoundRect;
+            _retrieveButton.buttonType = NSButtonTypeMomentaryPushIn;
+            _retrieveButton.image = [NSImage imageNamed:@"InArrow.tif"];
+            _retrieveButton.imagePosition = NSImageOnly;
+            _retrieveButton.title = @"";
+            _retrieveButton.toolTip = NSLocalizedString(@"Retrieve the images", nil);
+            [_retrieveButton setAccessibilityLabel:_retrieveButton.toolTip];
+            [self addSubview:_retrieveButton];
+        }
+        else
+        {
+            NSTextField *label = [[[NSTextField alloc] initWithFrame:NSZeroRect] autorelease];
+            label.editable = NO;
+            label.selectable = NO;
+            label.bordered = NO;
+            label.drawsBackground = NO;
+            label.font = [NSFont systemFontOfSize:13];
+            label.lineBreakMode = NSLineBreakByTruncatingTail;
+            label.usesSingleLineMode = YES;
+            [self addSubview:label];
+            self.textField = label;
+
+            NSImageView *image = [[[NSImageView alloc] initWithFrame:NSZeroRect] autorelease];
+            image.imageScaling = NSImageScaleProportionallyDown;
+            [self addSubview:image];
+            self.imageView = image;
+        }
+    }
+    return self;
+}
+
+- (void)setQueryBackgroundColor:(NSColor *)color
+{
+    if (_queryBackgroundColor != color)
+    {
+        [_queryBackgroundColor release];
+        _queryBackgroundColor = [color retain];
+    }
+    [self updateQueryTextColor];
+    self.needsDisplay = YES;
+}
+
+- (void)setQueryTextColor:(NSColor *)color
+{
+    if (_queryTextColor != color)
+    {
+        [_queryTextColor release];
+        _queryTextColor = [color retain];
+    }
+    [self updateQueryTextColor];
+}
+
+- (BOOL)hasNativeRowSelection
+{
+    NSView *row = self.superview;
+    while (row && ![row isKindOfClass:NSTableRowView.class])
+        row = row.superview;
+    return [(NSTableRowView *)row isSelected];
+}
+
+- (void)updateQueryTextColor
+{
+    BOOL nativeSelection = [self hasNativeRowSelection];
+    NSColor *color = NSColor.controlTextColor;
+    if (!nativeSelection && _queryBackgroundColor && _queryTextColor)
+        color = _queryTextColor;
+    else if (self.backgroundStyle == NSBackgroundStyleEmphasized)
+        color = NSColor.alternateSelectedControlTextColor;
+    else if (nativeSelection)
+        color = NSColor.unemphasizedSelectedTextColor;
+    if (![self.textField.textColor isEqual:color])
+        self.textField.textColor = color;
+}
+
+- (void)setBackgroundStyle:(NSBackgroundStyle)style
+{
+    [super setBackgroundStyle:style];
+    [self updateQueryTextColor];
+    self.needsDisplay = YES;
+}
+
+- (BOOL)wantsUpdateLayer
+{
+    return YES;
+}
+
+- (void)updateLayer
+{
+    // Keep the highlight behind child views and confined to this cell's bounds.
+    NSColor *background = [self hasNativeRowSelection] ? nil : _queryBackgroundColor;
+    self.layer.backgroundColor = (background ?: NSColor.clearColor).CGColor;
+}
+
+- (void)viewDidMoveToSuperview
+{
+    [super viewDidMoveToSuperview];
+    [self updateQueryTextColor];
+    self.needsDisplay = YES;
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    [self updateQueryTextColor];
+    self.needsDisplay = YES;
+}
+
+- (void)layout
+{
+    [super layout];
+    CGFloat width = NSWidth(self.bounds), height = NSHeight(self.bounds);
+    if (_retrieveButton)
+    {
+        CGFloat buttonWidth = MIN(26, width);
+        _retrieveButton.frame = NSMakeRect((width - buttonWidth) / 2, (height - 17) / 2, buttonWidth, 17);
+    }
+    else
+    {
+        BOOL hasImage = self.imageView.image != nil;
+        self.imageView.hidden = !hasImage;
+        self.imageView.frame = NSMakeRect(2, (height - 14) / 2, 14, 14);
+        CGFloat inset = hasImage ? 20 : 2;
+        self.textField.frame = NSMakeRect(inset, (height - 17) / 2, MAX(0, width - inset - 2), 17);
+    }
+}
+
+- (void)resizeSubviewsWithOldSize:(NSSize)oldSize
+{
+    [super resizeSubviewsWithOldSize:oldSize];
+    self.needsLayout = YES;
+}
+
+- (NSView *)hitTest:(NSPoint)point
+{
+    NSView *hit = [super hitTest:point];
+    if (!hit || (_retrieveButton && (hit == _retrieveButton || [hit isDescendantOf:_retrieveButton])))
+        return hit;
+
+    // Passive labels/images must not swallow the outline's highlight/double-click handling.
+    NSView *outline = self.superview;
+    while (outline && ![outline isKindOfClass:NSOutlineView.class])
+        outline = outline.superview;
+    return outline ?: hit;
+}
+
+- (void)dealloc
+{
+    [_queryBackgroundColor release];
+    [_queryTextColor release];
+    [super dealloc];
+}
+@end
 
 @implementation QueryOutlineView
+
+- (void)awakeFromNib
+{
+    [super awakeFromNib];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(querySystemColorsDidChange:) name:NSSystemColorsDidChangeNotification object:nil];
+}
+
+- (void)querySystemColorsDidChange:(NSNotification *)notification
+{
+    [self schedulePresentationUpdate];
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    [self schedulePresentationUpdate];
+}
 
 - (void)mouseDown:(NSEvent *)event
 {
@@ -130,17 +316,31 @@
 
 - (BOOL)becomeFirstResponder
 {
-    if( [[NSUserDefaults standardUserDefaults] boolForKey: @"displaySamePatientWithColorBackground"])
-        [self setNeedsDisplay: YES];
-    
-    return YES;
+    BOOL result = [super becomeFirstResponder];
+    [self schedulePresentationUpdate];
+    return result;
 }
 
 - (BOOL)resignFirstResponder
 {
-    if( [[NSUserDefaults standardUserDefaults] boolForKey: @"displaySamePatientWithColorBackground"])
-        [self setNeedsDisplay: YES];
-    
-    return YES;
+    BOOL result = [super resignFirstResponder];
+    [self schedulePresentationUpdate];
+    return result;
+}
+
+- (void)schedulePresentationUpdate
+{
+    id controller = self.window.windowController;
+    if ([controller respondsToSelector:@selector(queryOutlineViewNeedsPresentationUpdate:)])
+    {
+        [NSObject cancelPreviousPerformRequestsWithTarget:controller selector:@selector(queryOutlineViewNeedsPresentationUpdate:) object:self];
+        [controller performSelector:@selector(queryOutlineViewNeedsPresentationUpdate:) withObject:self afterDelay:0];
+    }
+}
+
+- (void)dealloc
+{
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [super dealloc];
 }
 @end

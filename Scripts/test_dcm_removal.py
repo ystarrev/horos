@@ -58,8 +58,7 @@ class DCMRemovalTests(DCMExtractionTests):
 
     def test_unused_papyrus_toolkit_is_removed(self):
         self.assertFalse(any(path.is_file() for path in (ROOT / "Papyrus3").rglob("*")))
-        for project_path in (ROOT / "Horos.xcodeproj/project.pbxproj",
-                             ROOT / "Nitrogen/Nitrogen.xcodeproj/project.pbxproj"):
+        for project_path in (ROOT / "Horos.xcodeproj/project.pbxproj",):
             with self.subTest(project=project_path.name):
                 self.assertNotRegex(project_path.read_text(), re.compile(r"papy", re.IGNORECASE))
         # Upstream format dictionaries and optional tools are not toolkit dependencies.

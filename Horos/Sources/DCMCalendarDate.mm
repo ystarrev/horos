@@ -83,8 +83,10 @@ static NSString *DCMFormatForDatePrecision(size_t digits)
 static DCMCalendarDate *DCMDateFromOFValues(const OFDate &day, const OFTime &time,
                                          NSTimeZone *timeZone, NSString *format)
 {
+    // DCMTK 3.7.1 represents omitted seconds as NaN; Foundation needs a value.
+    const double seconds = time.hasSecond() ? time.getSecond() : 0;
     // NSDate has no leap-second representation; do not silently move it to another day.
-    if (!day.isValid() || day.getYear() == 0 || day.getYear() > 9999 || !time.isValid() || time.getSecond() >= 60)
+    if (!day.isValid() || day.getYear() == 0 || day.getYear() > 9999 || !time.isValid() || seconds >= 60)
         return nil;
     NSDateComponents *parts = [[[NSDateComponents alloc] init] autorelease];
     parts.year = day.getYear();
@@ -104,7 +106,7 @@ static DCMCalendarDate *DCMDateFromOFValues(const OFDate &day, const OFTime &tim
         || actual.hour != parts.hour || actual.minute != parts.minute || actual.second != parts.second)
         return nil;
     DCMCalendarDate *date = [DCMCalendarDate dateWithTimeIntervalSinceReferenceDate:
-        base.timeIntervalSinceReferenceDate + (time.getSecond() - time.getIntSecond())];
+        base.timeIntervalSinceReferenceDate + (seconds - time.getIntSecond())];
     [date setTimeZone:calendar.timeZone];
     [date setCalendarFormat:format];
     return date;
@@ -466,7 +468,8 @@ static NSDateFormatter *DCMDateFormatter(NSString *format, NSTimeZone *timeZone)
     OFDateTime value;
     OFString result;
     if (!DCMGetOFDateTime(self, self.timeZone, value)
-        || DcmTime::getDicomTimeFromOFTime(value.getTime(), result, OFTrue, OFTrue).bad())
+        || DcmTime::getDicomTimeFromOFTime(value.getTime(), result, OFTrue, OFTrue,
+                                         OFTrue /* createMissingPart */).bad())
         return nil;
     return @(result.c_str());
 }
@@ -478,7 +481,8 @@ static NSDateFormatter *DCMDateFormatter(NSString *format, NSTimeZone *timeZone)
     OFDateTime value;
     OFString result;
     if (!DCMGetOFDateTime(self, self.timeZone, value)
-        || DcmDateTime::getDicomDateTimeFromOFDateTime(value, result, OFTrue, OFTrue, OFFalse).bad())
+        || DcmDateTime::getDicomDateTimeFromOFDateTime(value, result, OFTrue, OFTrue, OFFalse,
+                                                     OFTrue /* createMissingPart */).bad())
         return nil;
     NSString *string = @(result.c_str());
     // Keep Foundation's integer-minute offset formatting; OFTime truncates

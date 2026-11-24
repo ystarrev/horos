@@ -1,0 +1,18 @@
+{
+  "project": "dicom3tools",
+  "version": "1.00.snapshot.20260927113651",
+  "archive": "https://www.dclunie.com/dicom3tools/workinprogress/macexe/dicom3tools_macexe_1.00.snapshot.20260927113651.zip",
+  "archive_sha256": "29148a79ed793af4c664a6eb3247cb8a4d41b80c0f738f28c6b55930defd2b15",
+  "upstream_member": "dciodvfy",
+  "binary_sha256": "3ccd1edd205688e971e39a2055716ecda0063928bc17cae191cbad5b29c6edc7",
+  "architectures": ["arm64", "x86_64"],
+  "packaged_archive": "dciodvfy.zip",
+  "packaged_archive_sha256": "a75b1e9d97d9a6d91a8df016b2e51924a2f6bc21a24dd068b6b9251f5a05211e",
+  "source_archive": "https://www.dclunie.com/dicom3tools/workinprogress/dicom3tools_1.00.snapshot.20260927113651.tar.bz2",
+  "source_archive_sha256": "a78040922ed52008280fab06fcadcff03f40926784d8b129948d4ffac8c0b09e",
+  "license": {
+    "path": "dciodvfy.LICENSE.txt",
+    "upstream_path": "dicom3tools_1.00.snapshot.20260927113651/COPYRIGHT",
+    "sha256": "d4e8cbe04ec0e7cc7e22345a527ec0e926bdca07f7b2e9ece92799c222533bc8"
+  }
+}

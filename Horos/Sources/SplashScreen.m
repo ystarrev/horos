@@ -37,14 +37,7 @@
 
 #import "SplashScreen.h"
 
-#include <mach/mach.h>
-#include <mach/mach_host.h>
-#include <mach/host_info.h>
-#include <mach/machine.h>
-#include <sys/sysctl.h>
 #import <WebKit/WebKit.h>
-#import <Metal/Metal.h>
-#include <limits.h>
 
 @interface SplashScreen ()
 @property(retain) WKWebView *aboutContentWebView;
@@ -52,19 +45,6 @@
 @property(retain) WKWebView *releaseNotesContentWebView;
 @end
 
-
-long vramSize(void)
-{
-	id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-	NSUInteger workingSetSize = device.recommendedMaxWorkingSetSize;
-	return workingSetSize > LONG_MAX ? LONG_MAX : (long)workingSetSize;
-}
-
-
-BOOL useQuartz(void) {
-	return NO;				// Disable quartz about screen:  DDP (060224)
-	
-}
 @implementation SplashScreen
 
 @synthesize aboutContentWebView;
@@ -151,13 +131,7 @@ BOOL useQuartz(void) {
 
 -(id) init
 {
-	if (useQuartz())
-		self = [super initWithWindowNibName:@"SplashQtz"];
-	else
-		self = [super initWithWindowNibName:@"Splash"];
- 
- 
- return self;
+	return [super initWithWindowNibName:@"Splash"];
 }
 
 - (BOOL)windowShouldClose:(id)sender

@@ -46,6 +46,7 @@ int main(int argc, const char *argv[])
                 [NSTimeZone setDefaultTimeZone:test[@"zone"] ? [NSTimeZone timeZoneWithName:test[@"zone"]] : utc];
                 DCMCalendarDate *date = Parse(test[@"kind"], test[@"input"]);
                 Check(date != nil && !date.isQuery, test.description);
+                Check(std::isfinite(date.timeIntervalSinceReferenceDate), @"Parsed date has a finite timestamp");
                 Check([Format(test[@"kind"], date) isEqual:test[@"output"]], test.description);
                 DCMCalendarDate *copy = [[date copy] autorelease];
                 Check([copy isEqual:date] && [Format(test[@"kind"], copy) isEqual:test[@"output"]], @"Copy date/zone");

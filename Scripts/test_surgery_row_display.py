@@ -19,8 +19,8 @@ class SurgeryRowDisplayTests(unittest.TestCase):
 
     def test_surgery_color_remains_without_name_icon(self):
         source = (ROOT / "BrowserController.m").read_text()
-        drawing = source.split("willDisplayCell:", 1)[1].split("@try", 1)[0]
-        self.assertIn("[NSColor systemOrangeColor]", drawing)
+        drawing = source.split("- (void)configureDatabaseOutlineCell:", 2)[2].split("- (NSView *)outlineView:", 1)[0]
+        self.assertIn("NSColor.systemOrangeColor", drawing)
         self.assertNotIn("cross.case.fill", drawing)
 
     def test_surgery_patient_query_uses_event_identity(self):

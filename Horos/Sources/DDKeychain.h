@@ -48,13 +48,12 @@
 + (NSString *)applicationTemporaryDirectory;
 + (NSString *)stringForSecExternalFormat:(SecExternalFormat)extFormat;
 + (NSString *)stringForSecExternalItemType:(SecExternalItemType)itemType;
-+ (NSString *)stringForSecKeychainAttrType:(SecKeychainAttrType)attrType;
 + (NSString *)stringForError:(OSStatus)status;
 
 + (NSArray *)KeychainAccessCertificatesList;
 + (void)KeychainAccessExportTrustedCertificatesToDirectory:(NSString*)directory;
-+ (SecIdentityRef)KeychainAccessPreferredIdentityForName:(NSString*)name keyUse:(int)keyUse;
-+ (void)KeychainAccessSetPreferredIdentity:(SecIdentityRef)identity forName:(NSString*)name keyUse:(int)keyUse;
++ (SecIdentityRef)KeychainAccessPreferredIdentityForName:(NSString*)name;
++ (void)KeychainAccessSetPreferredIdentity:(SecIdentityRef)identity forName:(NSString*)name;
 + (NSString*)KeychainAccessCertificateCommonNameForIdentity:(SecIdentityRef)identity;
 + (NSImage*)KeychainAccessCertificateIconForIdentity:(SecIdentityRef)identity;
 + (NSArray*)KeychainAccessCertificateChainForIdentity:(SecIdentityRef)identity;

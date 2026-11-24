@@ -43,7 +43,6 @@
 #import "WaitRendering.h"
 #import "QueryFilter.h"
 #import "AppController.h"
-#import "ImageAndTextCell.h"
 #import "DCMCalendarDate.h"
 #import "DCMNetServiceDelegate.h"
 #import "QueryArrayController.h"
@@ -283,9 +282,6 @@ static NSString *HorosQRRetrieveStatusForObject(id object, NSUInteger itemCount)
 
 static QueryController *currentQueryController = nil;
 static QueryController *currentAutoQueryController = nil;
-static NSMutableArray *studyArrayInstanceUID = [[NSMutableArray alloc] init], *studyArrayID = [[NSMutableArray alloc] init];
-static NSString *kComputeStudyArrayInstanceUIDLock = @"computeStudyArrayInstanceUID";
-static BOOL afterDelayRefresh = NO;
 static NSMutableDictionary *previousAutoRetrieve = [[NSMutableDictionary alloc] init];
 
 static int inc = 0;
@@ -357,7 +353,85 @@ extern "C"
 
 @end
 
+// Only immutable UIDs and scalar snapshots cross the context/operation queues.
+static NSDictionary *HorosQueryAvailabilitySnapshots(DicomDatabase *database, NSArray *requests, NSUInteger revision)
+{
+    NSMutableDictionary *snapshots = [NSMutableDictionary dictionary];
+    NSManagedObjectContext *context = [database independentContext];
+    if (!context)
+        return nil;
+    __block BOOL succeeded = NO;
+    N2PerformManagedObjectContextBlockAndWait(context, ^{
+        @try
+        {
+            NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Study"];
+            fetch.predicate = [NSPredicate predicateWithFormat:@"studyInstanceUID IN %@", [requests valueForKey:@"studyUID"]];
+            fetch.relationshipKeyPathsForPrefetching = @[@"series"];
+            NSError *error = nil;
+            NSArray *studies = [context executeFetchRequest:fetch error:&error];
+            if (!studies)
+            {
+                NSLog(@"Query availability fetch failed: %@", error);
+                return;
+            }
+            NSMutableDictionary *studiesByUID = [NSMutableDictionary dictionary];
+            for (NSManagedObject *study in studies)
+            {
+                NSString *uid = [study valueForKey:@"studyInstanceUID"];
+                if (uid && !studiesByUID[uid])
+                    studiesByUID[uid] = study;
+            }
+            for (NSDictionary *request in requests)
+            {
+                NSString *studyUID = request[@"studyUID"], *seriesUID = request[@"seriesUID"];
+                NSManagedObject *study = studiesByUID[studyUID];
+                NSManagedObject *localObject = study;
+                if (seriesUID.length)
+                {
+                    NSArray *series = [[study valueForKey:@"series"] allObjects];
+                    localObject = [[series filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"seriesDICOMUID == %@", seriesUID]] firstObject];
+                    if (!localObject && [request[@"localizer"] boolValue])
+                    {
+                        NSString *localizerUID = [@"LOCALIZER" stringByAppendingString:studyUID];
+                        for (NSManagedObject *candidate in series)
+                        {
+                            NSString *name = [candidate valueForKey:@"name"];
+                            NSString *description = [candidate valueForKey:@"seriesDescription"];
+                            if ([[candidate valueForKey:@"seriesDICOMUID"] isEqualToString:localizerUID] ||
+                                HorosQueryStringContains(name, @"localizer") || HorosQueryStringContains(name, @"localiser") ||
+                                HorosQueryStringContains(description, @"localizer") || HorosQueryStringContains(description, @"localiser"))
+                            {
+                                localObject = candidate;
+                                break;
+                            }
+                        }
+                    }
+                }
+                float count = MAX([[localObject valueForKey:@"rawNoFiles"] floatValue], [[localObject valueForKey:@"noFiles"] floatValue]);
+                NSString *comment = [[[localObject valueForKey:@"comment"] copy] autorelease] ?: @"";
+                snapshots[request[@"key"]] = @{@"found": @(localObject != nil), @"count": @(count), @"comment": comment, @"revision": @(revision)};
+            }
+            succeeded = YES;
+        }
+        @catch (NSException *exception)
+        {
+            N2LogExceptionWithStackTrace(exception);
+        }
+    });
+    return succeeded ? [[snapshots copy] autorelease] : nil;
+}
+
 @interface QueryController () <NSToolbarDelegate>
+
+- (NSArray *)queryAvailabilityKeyForItem:(id)item;
+- (NSDictionary *)cachedQueryAvailabilityForItem:(id)item;
+- (void)resetQueryAvailabilityCache;
+- (void)refreshQueryAvailability;
+- (void)loadPendingQueryAvailability;
+- (void)refreshVisibleQueryCellsForKeys:(NSSet *)keys;
+- (void)configureQueryCell:(HorosQueryOutlineCellView *)cell column:(NSTableColumn *)column item:(id)item;
+- (void)queryOutlineViewNeedsPresentationUpdate:(NSOutlineView *)sender;
+- (void)queryAvailabilityDatabaseDidChange:(NSNotification *)notification;
 
 - (void)addStudyIfNotAvailableOnContextQueue:(id)item toArray:(NSMutableArray *)selectedItems context:(NSManagedObjectContext *)context;
 - (BOOL)openAvailableLocalImagesForQueryItem:(id)item;
@@ -1848,27 +1922,23 @@ extern "C"
 
 - (void) executeRefresh: (id) sender
 {
-	if (currentQueryController.DatabaseIsEdited == NO)
-	{
-		[currentQueryController.outlineView reloadData];
-		[currentQueryController updateRetrieveSelectedSeriesButtonTitle];
-	}
-	if (currentAutoQueryController.DatabaseIsEdited == NO)
-	{
-		[currentAutoQueryController.outlineView reloadData];
-		[currentAutoQueryController updateRetrieveSelectedSeriesButtonTitle];
-	}
-	
-    [NSThread detachNewThreadSelector:@selector(computeStudyArrayInstanceUID:) toTarget:self withObject:nil];
+    queryRefreshScheduled = NO;
+    if (!DatabaseIsEdited)
+        [self refreshQueryAvailability];
 }
 
 - (void) refresh: (id) sender
 {
-	if( afterDelayRefresh == NO)
+    if (![NSThread isMainThread])
+    {
+        [self performSelectorOnMainThread:@selector(refresh:) withObject:nil waitUntilDone:NO];
+        return;
+    }
+    if (queryAvailabilityClosed)
+        return;
+	if( queryRefreshScheduled == NO)
 	{
-		afterDelayRefresh = YES;
-		
-		[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(executeRefresh:) object:nil];
+		queryRefreshScheduled = YES;
 		
 		int delay;
 		
@@ -2023,19 +2093,6 @@ extern "C"
 	return nil;
 }
 
-- (BOOL)outlineView:(NSOutlineView *) o shouldEditTableColumn:(NSTableColumn *)tableColumn item:(id)item
-{
-	@try
-	{
-	}
-	@catch (NSException * e)
-	{
-		N2LogExceptionWithStackTrace(e);
-	}
-	
-	return NO;
-}
-
 - (BOOL)outlineView:(NSOutlineView *)outlineView isItemExpandable:(id)item
 {
     @synchronized( self)
@@ -2162,156 +2219,44 @@ extern "C"
 	return [seriesArray autorelease];
 }
 
-- (void) applyNewStudyArray: (NSDictionary *) d
-{
-	NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-	
-    [NSObject cancelPreviousPerformRequestsWithTarget: self selector:@selector(applyNewStudyArray:) object: nil];
-    
-	@synchronized (studyArrayInstanceUID)
-	{
-		if( currentQueryController.DatabaseIsEdited == NO)
-			[currentQueryController.outlineView reloadData];
-			
-		if( currentAutoQueryController.DatabaseIsEdited == NO)
-			[currentAutoQueryController.outlineView reloadData];
-	}
-	
-	[pool release];
-}
-
-- (void) computeStudyArrayInstanceUID: (NSNumber*) sender
-{
-    if( [[BrowserController currentBrowser] database] == nil) // During DB rebuild
-        return;
-        
-	NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-	
-	__block NSArray *local_studyArrayID = nil;
-	__block NSArray *local_studyArrayInstanceUID = nil;
-	
-    @synchronized( kComputeStudyArrayInstanceUIDLock)
-    {
-        @try
-        {
-            NSManagedObjectContext *independentContext = nil;
-
-            if( [NSThread isMainThread])
-                independentContext = [[[BrowserController currentBrowser] database] managedObjectContext];
-            else
-                independentContext = [[[BrowserController currentBrowser] database] independentContext];
-
-            if( independentContext)
-            {
-                N2PerformManagedObjectContextBlockAndWait(independentContext, ^{
-                    @try
-                    {
-                        NSError *error = nil;
-                        NSFetchRequest *request = [[[NSFetchRequest alloc] init] autorelease];
-
-                        request.entity = [NSEntityDescription entityForName: @"Study" inManagedObjectContext: independentContext];
-                        request.predicate = [NSPredicate predicateWithValue: YES];
-
-                        NSArray *result = [independentContext executeFetchRequest:request error: &error];
-
-                        local_studyArrayID = [[result valueForKey: @"objectID"] copy];
-                        local_studyArrayInstanceUID = [[result valueForKey:@"studyInstanceUID"] copy];
-                    }
-                    @catch (NSException* e)
-                    {
-                        N2LogExceptionWithStackTrace(e);
-                    }
-                });
-            }
-        }
-        @catch (NSException * e)
-        {
-            NSLog( @"***** exception in %s: %@", __PRETTY_FUNCTION__, e);
-        }
-    }
-        
-    if( local_studyArrayID && local_studyArrayInstanceUID)
-    {
-        [NSObject cancelPreviousPerformRequestsWithTarget: self selector:@selector(applyNewStudyArray:) object: nil];
-        
-        @synchronized (studyArrayInstanceUID)
-        {
-            [studyArrayInstanceUID removeAllObjects];
-            [studyArrayInstanceUID addObjectsFromArray: local_studyArrayInstanceUID];
-            
-            if( studyArrayInstanceUID.count == 0) //Add a fake object : to avoid re-compute loop in - (NSArray*) localStudy:(id) item context: (NSManagedObjectContext*) context
-                [studyArrayInstanceUID addObject: @"This is not a studyInstanceUID"];
-            
-            [studyArrayID removeAllObjects];
-            [studyArrayID addObjectsFromArray: local_studyArrayID];
-        }
-        
-        if( [NSThread isMainThread])
-            [self performSelector: @selector(applyNewStudyArray:) withObject: nil afterDelay: 0.001];
-        else
-            [self performSelectorOnMainThread:@selector(applyNewStudyArray:) withObject: nil waitUntilDone: NO];
-    }
-    else
-        NSLog( @"******** computeStudyArrayInstanceUID FAILED...");
-        
-	afterDelayRefresh = NO;
-	[local_studyArrayID release];
-	[local_studyArrayInstanceUID release];
-	
-	[pool release];
-}
-
 - (NSArray*) localStudy:(id) item
 {
-    return [self localStudy: item context: nil];
+    return [self localStudy:item context:nil];
 }
 
 - (NSArray*) localStudy:(id) item context: (NSManagedObjectContext*) context
 {
-	if( [item isMemberOfClass:[DCMTKStudyQueryNode class]] == YES)
-	{
-		@try
-		{
-			__block NSArray *result = nil;
-			
-            @synchronized (studyArrayInstanceUID)
-            {
-                if (studyArrayInstanceUID.count == 0)
-                    [self computeStudyArrayInstanceUID: nil];
-
-                NSUInteger index = [studyArrayInstanceUID indexOfObject:[item valueForKey: @"uid"]];
-                
-                if( index != NSNotFound)
-                {
-                    if( context == nil)
-                    {
-                        if( [NSThread isMainThread])
-                            context = [[[BrowserController currentBrowser] database] managedObjectContext];
-                        else
-                            context = [[[BrowserController currentBrowser] database] independentContext];
-                    }
-                    
-                    NSManagedObjectID *objectID = [studyArrayID objectAtIndex:index];
-                    N2PerformManagedObjectContextBlockAndWait(context, ^{
-                        DicomStudy *study = (DicomStudy*)[context existingObjectWithID:objectID error:NULL];
-                        if (study)
-                            result = [[NSArray alloc] initWithObjects:study, nil];
-                    });
-                }
-            }
-			
-			return result ? [result autorelease] : [NSArray array];
-		}
-		@catch (NSException * e)
-		{
-			@synchronized (studyArrayInstanceUID)
-			{
-				[studyArrayInstanceUID removeAllObjects];
-			}
-		}
-	}
-	
-	return nil;
+    if (![item isMemberOfClass:DCMTKStudyQueryNode.class])
+        return nil;
+    if (!context)
+    {
+        DicomDatabase *database = [BrowserController currentBrowser].database;
+        context = [NSThread isMainThread] ? database.managedObjectContext : [database independentContext];
+    }
+    if (!context)
+        return @[];
+    NSString *uid = [item uid];
+    if (!uid.length)
+        return @[];
+    __block NSArray *result = nil;
+    N2PerformManagedObjectContextBlockAndWait(context, ^{
+        @try
+        {
+            // Action-time checks stay fresh without scanning every study in the database.
+            NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Study"];
+            request.predicate = [NSPredicate predicateWithFormat:@"studyInstanceUID == %@", uid];
+            request.fetchLimit = 1;
+            NSError *error = nil;
+            result = [[context executeFetchRequest:request error:&error] copy];
+            if (!result)
+                NSLog(@"Query local study lookup failed: %@", error);
+        }
+        @catch (NSException *exception)
+        {
+            N2LogExceptionWithStackTrace(exception);
+        }
+    });
+    return [result autorelease] ?: @[];
 }
 
 - (float)localFileCountForQueryObject:(NSManagedObject *)object
@@ -2398,230 +2343,301 @@ extern "C"
 	return YES;
 }
 
-- (NSString *)outlineView:(NSOutlineView *)ov toolTipForCell:(NSCell *)cell rect:(NSRectPointer)rect tableColumn:(NSTableColumn *)tableColumn item:(id)item mouseLocation:(NSPoint)mouseLocation;
+- (NSArray *)queryAvailabilityKeyForItem:(id)item
 {
-	@try
-	{
-		if( [[tableColumn identifier] isEqualToString: @"name"])
-		{
-			if( [item isMemberOfClass:[DCMTKStudyQueryNode class]] == YES)
-			{
-				NSArray *studyArray;
-				
-				studyArray = [self localStudy: item context: nil];
-				
-				if( [studyArray count] > 0)
-				{
-					float localFiles = [self localFileCountForQueryObject: [studyArray objectAtIndex: 0]];
-					float totalFiles = [[item valueForKey:@"numberImages"] floatValue];
-					float percentage = [self availabilityPercentageForQueryObject: item localFileCount: &localFiles totalFileCount: &totalFiles];
-					
-					return [NSString stringWithFormat:@"%@\n%d%% (%d/%d)", [cell title], (int)(percentage*100), (int)localFiles, (int)totalFiles];
-				}
-			}
-			
-			if( [item isMemberOfClass:[DCMTKSeriesQueryNode class]] == YES)
-			{
-				NSArray *seriesArray;
-				
-				seriesArray = [self localSeries: item context: nil];
-				
-				if( [seriesArray count] > 0)
-				{
-					float localFiles = [self localFileCountForQueryObject: [seriesArray objectAtIndex: 0]];
-					float totalFiles = [[item valueForKey:@"numberImages"] floatValue];
-					float percentage = [self availabilityPercentageForQueryObject: item localFileCount: &localFiles totalFileCount: &totalFiles];
-					
-					return [NSString stringWithFormat:@"%@\n%d%% (%d/%d)", [cell title], (int)(percentage*100), (int)localFiles, (int)totalFiles];
-				}
-			}
-		}
-	}
-	@catch ( NSException *e)
-	{
-		N2LogExceptionWithStackTrace(e);
-	}
-	return @"";
+    BOOL series = [item isMemberOfClass:DCMTKSeriesQueryNode.class];
+    if (!series && ![item isMemberOfClass:DCMTKStudyQueryNode.class])
+        return nil;
+    NSString *studyUID = series ? [item studyInstanceUID] : [item uid];
+    NSString *seriesUID = series ? [item uid] : @"";
+    if (!studyUID.length || (series && !seriesUID.length))
+        return nil;
+    return @[[[studyUID copy] autorelease], [[seriesUID copy] autorelease]];
+}
+
+- (void)resetQueryAvailabilityCache
+{
+    queryAvailabilityGeneration++;
+    queryAvailabilityRevision++;
+    [queryAvailabilityQueue cancelAllOperations];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(loadPendingQueryAvailability) object:nil];
+    [pendingAvailabilityRequests removeAllObjects];
+    [inFlightAvailabilityKeys removeAllObjects];
+    [queryAvailabilityCache removeAllObjects];
+    queryAvailabilityLoading = NO;
+    [queryAvailabilityDatabase release];
+    queryAvailabilityDatabase = [[BrowserController currentBrowser].database retain];
+}
+
+- (NSDictionary *)cachedQueryAvailabilityForItem:(id)item
+{
+    if (queryAvailabilityClosed)
+        return nil;
+    if (queryAvailabilityDatabase != [BrowserController currentBrowser].database)
+        [self resetQueryAvailabilityCache];
+    NSArray *key = [self queryAvailabilityKeyForItem:item];
+    if (!key || !queryAvailabilityDatabase)
+        return nil;
+    NSDictionary *snapshot = queryAvailabilityCache[key];
+    if ((!snapshot || [snapshot[@"revision"] unsignedIntegerValue] != queryAvailabilityRevision) &&
+        ![inFlightAvailabilityKeys containsObject:key] && !pendingAvailabilityRequests[key])
+    {
+        pendingAvailabilityRequests[key] = @{@"key": key, @"studyUID": key[0], @"seriesUID": key[1],
+                                            @"localizer": @(HorosQuerySeriesLooksLikeLocalizer(item))};
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(loadPendingQueryAvailability) object:nil];
+        [self performSelector:@selector(loadPendingQueryAvailability) withObject:nil afterDelay:0];
+    }
+    return snapshot;
+}
+
+- (void)loadPendingQueryAvailability
+{
+    if (queryAvailabilityClosed || queryAvailabilityLoading || !pendingAvailabilityRequests.count)
+        return;
+    // A single bounded worker coalesces requests from every column in a row.
+    NSArray *keys = [pendingAvailabilityRequests allKeys];
+    if (keys.count > 64)
+        keys = [keys subarrayWithRange:NSMakeRange(0, 64)];
+    NSMutableArray *batch = [NSMutableArray arrayWithCapacity:keys.count];
+    for (NSArray *key in keys)
+    {
+        [batch addObject:pendingAvailabilityRequests[key]];
+        [pendingAvailabilityRequests removeObjectForKey:key];
+        [inFlightAvailabilityKeys addObject:key];
+    }
+    NSArray *requests = [[batch copy] autorelease];
+    DicomDatabase *database = queryAvailabilityDatabase;
+    NSUInteger generation = queryAvailabilityGeneration, revision = queryAvailabilityRevision;
+    queryAvailabilityLoading = YES;
+    [queryAvailabilityQueue addOperationWithBlock:^{
+        @autoreleasepool {
+            NSDictionary *snapshots = nil;
+            @try
+            {
+                snapshots = HorosQueryAvailabilitySnapshots(database, requests, revision);
+            }
+            @catch (NSException *exception)
+            {
+                N2LogExceptionWithStackTrace(exception);
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (generation != queryAvailabilityGeneration || queryAvailabilityClosed)
+                    return;
+                if (database != [BrowserController currentBrowser].database)
+                {
+                    [self resetQueryAvailabilityCache];
+                    [self refreshVisibleQueryCellsForKeys:nil];
+                    return;
+                }
+                queryAvailabilityLoading = NO;
+                NSMutableSet *changed = [NSMutableSet set];
+                for (NSDictionary *request in requests)
+                {
+                    NSArray *key = request[@"key"];
+                    [inFlightAvailabilityKeys removeObject:key];
+                    NSDictionary *previous = [[queryAvailabilityCache[key] retain] autorelease];
+                    NSDictionary *snapshot = snapshots[key];
+                    if (!snapshot)
+                    {
+                        // Keep the last display on transient DB errors; retry at the next invalidation.
+                        NSMutableDictionary *fallback = previous ? [[previous mutableCopy] autorelease] :
+                            [NSMutableDictionary dictionaryWithDictionary:@{@"found": @NO, @"count": @0, @"comment": @""}];
+                        fallback[@"revision"] = @(revision);
+                        snapshot = [[fallback copy] autorelease];
+                    }
+                    queryAvailabilityCache[key] = snapshot;
+                    if (![previous[@"found"] isEqual:snapshot[@"found"]] ||
+                        ![previous[@"count"] isEqual:snapshot[@"count"]] ||
+                        ![previous[@"comment"] isEqual:snapshot[@"comment"]])
+                        [changed addObject:key];
+                }
+                [self refreshVisibleQueryCellsForKeys:revision == queryAvailabilityRevision ? changed : nil];
+                [self updateRetrieveSelectedSeriesButtonTitle];
+                [self loadPendingQueryAvailability];
+            });
+        }
+    }];
+}
+
+- (void)refreshQueryAvailability
+{
+    if (!queryAvailabilityClosed)
+    {
+        queryAvailabilityRevision++;
+        [self refreshVisibleQueryCellsForKeys:nil];
+        [self updateRetrieveSelectedSeriesButtonTitle];
+    }
+}
+
+- (void)queryAvailabilityDatabaseDidChange:(NSNotification *)notification
+{
+    if (![NSThread isMainThread])
+    {
+        [self performSelectorOnMainThread:@selector(queryAvailabilityDatabaseDidChange:) withObject:nil waitUntilDone:NO];
+        return;
+    }
+    [self resetQueryAvailabilityCache];
+    [self refreshQueryAvailability];
+}
+
+- (void)queryOutlineViewNeedsPresentationUpdate:(NSOutlineView *)sender
+{
+    if (sender == outlineView)
+        [self refreshVisibleQueryCellsForKeys:nil];
+}
+
+- (void)refreshVisibleQueryCellsForKeys:(NSSet *)keys
+{
+    if (queryAvailabilityClosed)
+        return;
+    NSRange rows = [outlineView rowsInRect:outlineView.visibleRect];
+    if (rows.location == NSNotFound)
+        return;
+    NSArray *columns = outlineView.tableColumns;
+    NSUInteger end = MIN(NSMaxRange(rows), (NSUInteger)outlineView.numberOfRows);
+    for (NSUInteger row = rows.location; row < end; row++)
+    {
+        id item = [outlineView itemAtRow:row];
+        NSArray *key = [self queryAvailabilityKeyForItem:item];
+        if (keys && (!key || ![keys containsObject:key]))
+            continue;
+        for (NSUInteger column = 0; column < columns.count; column++)
+        {
+            HorosQueryOutlineCellView *cell = [outlineView viewAtColumn:column row:row makeIfNecessary:NO];
+            if ([cell isKindOfClass:HorosQueryOutlineCellView.class])
+                [self configureQueryCell:cell column:columns[column] item:item];
+        }
+    }
+}
+
+- (NSImage *)queryAvailabilityImageForPercentage:(float)percentage
+{
+    static NSMutableDictionary *images = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ images = [[NSMutableDictionary alloc] init]; });
+    NSInteger percent = MAX(0, MIN(100, (NSInteger)(percentage * 100)));
+    // An incomplete retrieval must never acquire the solid-green completed icon by rounding.
+    NSNumber *key = @(percent);
+    NSImage *image = images[key];
+    if (!image)
+    {
+        image = [NSImage pieChartImageWithPercentage:(float)percent / 100];
+        images[key] = image;
+    }
+    return image;
+}
+
+- (void)configureQueryCell:(HorosQueryOutlineCellView *)cell column:(NSTableColumn *)column item:(id)item
+{
+    NSString *identifier = column.identifier;
+    NSDictionary *snapshot = [self cachedQueryAvailabilityForItem:item];
+    BOOL isName = [identifier isEqualToString:@"name"];
+    cell.objectValue = item;
+    cell.queryBackgroundColor = nil;
+    cell.queryTextColor = nil;
+    cell.imageView.image = nil;
+    cell.toolTip = nil;
+    cell.textField.toolTip = nil;
+    cell.imageView.toolTip = nil;
+    cell.textField.stringValue = @"";
+    cell.textField.font = isName ? [NSFont boldSystemFontOfSize:13] : [NSFont systemFontOfSize:13];
+    cell.textField.lineBreakMode = isName ? NSLineBreakByTruncatingMiddle : NSLineBreakByTruncatingTail;
+    BOOL centered = [@[@"birthdate", @"date", @"time", @"modality", @"numberImages"] containsObject:identifier];
+    cell.textField.alignment = centered ? NSTextAlignmentCenter : NSTextAlignmentLeft;
+    @try
+    {
+        if ([identifier isEqualToString:@"Button"])
+        {
+            cell.retrieveButton.target = self;
+            cell.retrieveButton.action = @selector(retrieveClick:);
+        }
+        else
+        {
+            id value = nil;
+            if ([identifier isEqualToString:@"comment"])
+                value = snapshot[@"comment"];
+            else if ([item isMemberOfClass:DCMTKStudyQueryNode.class] || [item isMemberOfClass:DCMTKSeriesQueryNode.class])
+                value = [item valueForKey:[identifier isEqualToString:@"serverComment"] ? @"comments" : identifier];
+            NSString *text = nil;
+            if ([identifier isEqualToString:@"numberImages"])
+                text = value ? [queryNumberFormatter stringFromNumber:@([value intValue])] : @"n/a";
+            else if ([value isKindOfClass:NSDate.class] && [@[@"birthdate", @"date", @"time"] containsObject:identifier])
+                text = [([identifier isEqualToString:@"time"] ? queryTimeFormatter : queryDateFormatter) stringFromDate:value];
+            else if (value && value != NSNull.null)
+                text = [value description];
+            cell.textField.stringValue = text ?: @"";
+            if (isName && [snapshot[@"found"] boolValue])
+            {
+                float localFiles = [snapshot[@"count"] floatValue];
+                float totalFiles = [[item valueForKey:@"numberImages"] floatValue];
+                float percentage = [self availabilityPercentageForQueryObject:item localFileCount:&localFiles totalFileCount:&totalFiles];
+                cell.imageView.image = [self queryAvailabilityImageForPercentage:percentage];
+                cell.toolTip = [NSString stringWithFormat:@"%@\n%d%% (%d/%d)", text ?: @"", (int)(percentage * 100), (int)localFiles, (int)totalFiles];
+            }
+            cell.textField.toolTip = cell.toolTip;
+            cell.imageView.toolTip = cell.toolTip;
+        }
+
+        if (isName && [[NSUserDefaults standardUserDefaults] boolForKey:@"displaySamePatientWithColorBackground"] &&
+            self.window.firstResponder == outlineView && outlineView.selectedRow >= 0)
+        {
+            id selected = [outlineView itemAtRow:outlineView.selectedRow];
+            NSString *patient = [NSString stringWithFormat:@"%@ %@", [item valueForKey:@"patientID"], [item valueForKey:@"name"]];
+            NSString *selectedPatient = [NSString stringWithFormat:@"%@ %@", [selected valueForKey:@"patientID"], [selected valueForKey:@"name"]];
+            if (item != selected && [patient compare:selectedPatient options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch] == NSOrderedSame)
+            {
+                cell.queryBackgroundColor = NSColor.unemphasizedSelectedContentBackgroundColor;
+                cell.queryTextColor = NSColor.unemphasizedSelectedTextColor;
+            }
+        }
+        if ([self seriesHighlightMatchesItem:item])
+        {
+            BOOL emphasized = self.window.isKeyWindow && self.window.firstResponder == outlineView;
+            cell.queryBackgroundColor = emphasized ? NSColor.selectedContentBackgroundColor : NSColor.unemphasizedSelectedContentBackgroundColor;
+            cell.queryTextColor = emphasized ? NSColor.alternateSelectedControlTextColor : NSColor.unemphasizedSelectedTextColor;
+        }
+    }
+    @catch (NSException *exception)
+    {
+        N2LogExceptionWithStackTrace(exception);
+    }
+    cell.needsLayout = YES;
+}
+
+- (NSView *)outlineView:(NSOutlineView *)sender viewForTableColumn:(NSTableColumn *)column item:(id)item
+{
+    NSString *identifier = [@"QueryResult." stringByAppendingString:column.identifier];
+    HorosQueryOutlineCellView *cell = [sender makeViewWithIdentifier:identifier owner:self];
+    if (!cell)
+    {
+        cell = [[[HorosQueryOutlineCellView alloc] initWithFrame:NSMakeRect(0, 0, column.width, sender.rowHeight)
+                                               retrieveButton:[column.identifier isEqualToString:@"Button"]] autorelease];
+        cell.identifier = identifier;
+    }
+    [self configureQueryCell:cell column:column item:item];
+    return cell;
 }
 
 - (void)outlineViewItemDidExpand:(NSNotification *)notification
 {
-    if( expandingAllQueryStudies)
+    [self refreshVisibleQueryCellsForKeys:nil];
+    if (expandingAllQueryStudies)
         return;
-
     seriesHighlightFilterMask = [self currentSeriesHighlightFilterMask];
-    if( seriesHighlightFilterMask == 0)
+    if (seriesHighlightFilterMask == 0)
     {
         [self updateRetrieveSelectedSeriesButtonTitle];
         return;
     }
-
     [self ensureSelectedSeriesUIDs];
-
-    for( NSInteger row = 0; row < [outlineView numberOfRows]; row++)
+    for (NSInteger row = 0; row < outlineView.numberOfRows; row++)
     {
-        id item = [outlineView itemAtRow: row];
-
-        if( [item isMemberOfClass: [DCMTKSeriesQueryNode class]] && [self shouldDisplayQueryItem: item] && [self seriesFilterMatchesItem: item])
-            [selectedSeriesUIDs addObject: [self seriesSelectionIdentifierForItem: item]];
+        id item = [outlineView itemAtRow:row];
+        if ([item isMemberOfClass:DCMTKSeriesQueryNode.class] && [self shouldDisplayQueryItem:item] && [self seriesFilterMatchesItem:item])
+            [selectedSeriesUIDs addObject:[self seriesSelectionIdentifierForItem:item]];
     }
-
     [self updateRetrieveSelectedSeriesButtonTitle];
-    [outlineView setNeedsDisplay: YES];
-}
-
-- (void)outlineView:(NSOutlineView *)oV willDisplayCell:(id)cell forTableColumn:(NSTableColumn *)tableColumn item:(id)item
-{
-	@try
-	{
-        BOOL seriesHighlight = [self seriesHighlightMatchesItem: item];
-
-        if( [cell respondsToSelector: @selector(setDrawsBackground:)])
-            [cell setDrawsBackground: NO];
-
-        if( [cell respondsToSelector: @selector(setBackgroundColor:)])
-            [cell setBackgroundColor: [NSColor clearColor]];
-
-        if( [cell respondsToSelector: @selector(setTextColor:)])
-            [cell setTextColor: [NSColor controlTextColor]];
-
-		if( [[tableColumn identifier] isEqualToString: @"name"])	// Is this study already available in our local database?
-		{
-            if( [[NSUserDefaults standardUserDefaults] boolForKey: @"displaySamePatientWithColorBackground"] && [[self window] firstResponder] == outlineView && [outlineView selectedRow] >= 0)
-            {
-                id study = nil;
-                
-                if( [item isMemberOfClass:[DCMTKStudyQueryNode class]] == YES)
-                    study = [outlineView parentForItem: item];
-                else
-                    study = item;
-                
-                id selStudy = [outlineView itemAtRow: [outlineView selectedRow]];
-                
-                NSString *curUid = [NSString stringWithFormat: @"%@ %@", [item valueForKey: @"patientID"], [item valueForKey: @"name"]];
-                NSString *selUid = [NSString stringWithFormat: @"%@ %@", [selStudy valueForKey: @"patientID"], [selStudy valueForKey: @"name"]];
-                
-                if( item != selStudy && [curUid length] > 0 && [curUid compare: selUid options: NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch] == NSOrderedSame)
-                {
-                    [cell setDrawsBackground: YES];
-                    [cell setBackgroundColor: [NSColor lightGrayColor]];
-                }
-                else
-                    [cell setDrawsBackground: NO];
-            }
-            
-			if( [item isMemberOfClass:[DCMTKStudyQueryNode class]] == YES)
-			{
-				NSArray	*studyArray = [self localStudy: item context: nil];
-				
-				if( [studyArray count] > 0)
-				{
-					float localFiles = [self localFileCountForQueryObject: [studyArray objectAtIndex: 0]];
-					float totalFiles = [[item valueForKey:@"numberImages"] floatValue];
-					float percentage = [self availabilityPercentageForQueryObject: item localFileCount: &localFiles totalFileCount: &totalFiles];
-
-					[(ImageAndTextCell *)cell setImage:[NSImage pieChartImageWithPercentage:percentage]];
-				}
-				else [(ImageAndTextCell *)cell setImage: nil];
-			}
-			else if( [item isMemberOfClass:[DCMTKSeriesQueryNode class]] == YES)
-			{
-				NSArray	*seriesArray;
-				
-				seriesArray = [self localSeries: item context: nil];
-				
-				if( [seriesArray count] > 0)
-				{
-					float localFiles = [self localFileCountForQueryObject: [seriesArray objectAtIndex: 0]];
-					float totalFiles = [[item valueForKey:@"numberImages"] floatValue];
-					float percentage = [self availabilityPercentageForQueryObject: item localFileCount: &localFiles totalFileCount: &totalFiles];
-					
-					[(ImageAndTextCell *)cell setImage:[NSImage pieChartImageWithPercentage:percentage]];
-				}
-				else [(ImageAndTextCell *)cell setImage: nil];
-			}
-			else [(ImageAndTextCell *)cell setImage: nil];
-			
-			[cell setFont: [NSFont boldSystemFontOfSize:13]];
-			[cell setLineBreakMode: NSLineBreakByTruncatingMiddle];
-		}
-		else if( [[tableColumn identifier] isEqualToString: @"numberImages"])
-		{
-			if( [item valueForKey:@"numberImages"]) [cell setIntegerValue: [[item valueForKey:@"numberImages"] intValue]];
-			else [cell setStringValue:@"n/a"];
-		}
-
-        if( seriesHighlight)
-        {
-            if( [cell respondsToSelector: @selector(setDrawsBackground:)])
-            {
-                [cell setDrawsBackground: YES];
-                [cell setBackgroundColor: [NSColor colorWithCalibratedRed: 1.0 green: 0.92 blue: 0.28 alpha: 1.0]];
-            }
-
-            if( [cell respondsToSelector: @selector(setTextColor:)])
-                [cell setTextColor: [NSColor blackColor]];
-        }
-	}
-	@catch (NSException * e)
-	{
-		N2LogExceptionWithStackTrace(e);
-	}
-}
-
-- (id)outlineView:(NSOutlineView *)outlineView objectValueForTableColumn:(NSTableColumn *)tableColumn byItem:(id)item
-{
-    @synchronized( self)
-    {
-        @try
-        {
-            if( [[tableColumn identifier] isEqualToString: @"comment"])
-            {
-                if( [item isMemberOfClass:[DCMTKStudyQueryNode class]] == YES)
-                {
-                    NSArray *studyArray = [self localStudy: item context: nil];
-                    
-                    if( [studyArray count] > 0)
-                        return [[studyArray objectAtIndex: 0] valueForKey: @"comment"];
-                }
-                else if( [item isMemberOfClass:[DCMTKSeriesQueryNode class]])
-                {
-                    NSArray *seriesArray = [self localSeries: item context: nil];
-                    if( [seriesArray count] > 0)
-                        return [[seriesArray objectAtIndex: 0] valueForKey: @"comment"];
-                }
-                else NSLog( @"***** unknown class in QueryController outlineView: %@", [item class]);
-            }
-            else if( [[tableColumn identifier] isEqualToString: @"serverComment"])
-            {
-                if( [item isMemberOfClass:[DCMTKStudyQueryNode class]] == YES)
-                    return [item valueForKey: @"comments"];
-                
-                else if( [item isMemberOfClass:[DCMTKSeriesQueryNode class]])
-                    return [item valueForKey: @"comments"];
-                
-                else NSLog( @"***** unknown class in QueryController outlineView: %@", [item class]);
-            }
-            else if ( [[tableColumn identifier] isEqualToString: @"Button"] == NO && [tableColumn identifier] != nil)
-            {
-                if( [item isMemberOfClass:[DCMTKStudyQueryNode class]] || [item isMemberOfClass:[DCMTKSeriesQueryNode class]])
-                {
-                    if( [[tableColumn identifier] isEqualToString: @"numberImages"])
-                    {
-                        return [NSNumber numberWithInt: [[item valueForKey: [tableColumn identifier]] intValue]];
-                    }
-                    else return [item valueForKey: [tableColumn identifier]];
-                }
-                else NSLog( @"***** unknown class in QueryController outlineView: %@", [item class]);
-            }	
-        }
-        @catch (NSException * e)
-        {
-            N2LogExceptionWithStackTrace(e);
-        }
-    }
-	
-	return nil;
+    [self refreshVisibleQueryCellsForKeys:nil];
 }
 
 - (NSArray*) sortArray
@@ -2685,7 +2701,7 @@ extern "C"
 	else [selectedResultSource setStringValue:@""];
     
     if( [[NSUserDefaults standardUserDefaults] boolForKey: @"displaySamePatientWithColorBackground"])
-        [outlineView setNeedsDisplay: YES];
+        [self refreshVisibleQueryCellsForKeys:nil];
 }
 
 - (IBAction) selectModality: (id) sender
@@ -3418,6 +3434,8 @@ extern "C"
 	
     if( [NSThread isMainThread] == NO)
         N2LogStackTrace( @"******* this function should be called in MAIN thread");
+
+    [self resetQueryAvailabilityCache];
     
 	[resultArray removeAllObjects];
 	if( [l count] > 0)
@@ -4224,7 +4242,7 @@ extern "C"
 
 - (void) retrieveClick:(id)sender
 {
-	NSInteger clickedRow = [outlineView clickedRow];
+	NSInteger clickedRow = [sender isKindOfClass:NSView.class] ? [outlineView rowForView:sender] : [outlineView clickedRow];
 	if( clickedRow < 0)
 		return;
 
@@ -4556,7 +4574,7 @@ extern "C"
                             [progressLock unlock];
 
                             dispatch_async(dispatch_get_main_queue(), ^{
-                                [outlineView reloadItem: studyQuery ?: object];
+                                [self refreshQueryAvailability];
                             });
 
                             [object release];
@@ -4651,7 +4669,7 @@ extern "C"
                 }
 
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    [outlineView reloadItem: studyQuery ?: object];
+                    [self refreshQueryAvailability];
                 });
 
                 [NSThread currentThread].progress = (float) ++i / (float) [moveArray count];
@@ -4703,8 +4721,7 @@ extern "C"
 
 	BOOL cancelled = [NSThread currentThread].isCancelled;
 	dispatch_async(dispatch_get_main_queue(), ^{
-		for( id item in array)
-			[outlineView reloadItem: item];
+        [self refreshQueryAvailability];
 		for( id item in array)
 			[HorosMetalViewerRetrievalBenchmark transferFinishedWithStudyUID: [item isKindOfClass: [DCMTKSeriesQueryNode class]] ? [item studyInstanceUID] : [item uid]
 			                                                    seriesUID: [item isKindOfClass: [DCMTKSeriesQueryNode class]] ? [item uid] : nil
@@ -5225,8 +5242,6 @@ extern "C"
 		[searchCell setSearchMenuTemplate:cellMenu];
 	}
 	
-	[[[outlineView tableColumnWithIdentifier: @"birthdate"] dataCell] setFormatter:[NSUserDefaults dateFormatter]];
-	[[[outlineView tableColumnWithIdentifier: @"date"] dataCell] setFormatter:[NSUserDefaults dateFormatter]];
 	
 	[sourcesTable setDoubleAction: @selector(selectUniqueSource:)];
 	
@@ -5579,6 +5594,20 @@ extern "C"
 		resultArray = [[NSMutableArray array] retain];
 		autoQueryLock = [[NSRecursiveLock alloc] init];
         performingQueryThreads = [[NSMutableSet alloc] init];
+        queryAvailabilityCache = [[NSMutableDictionary alloc] init];
+        pendingAvailabilityRequests = [[NSMutableDictionary alloc] init];
+        inFlightAvailabilityKeys = [[NSMutableSet alloc] init];
+        queryAvailabilityQueue = [[NSOperationQueue alloc] init];
+        queryAvailabilityQueue.maxConcurrentOperationCount = 1;
+        queryAvailabilityQueue.qualityOfService = NSQualityOfServiceUtility;
+        queryDateFormatter = [[NSUserDefaults dateFormatter] copy];
+        queryTimeFormatter = [[NSDateFormatter alloc] init];
+        queryTimeFormatter.timeStyle = NSDateFormatterMediumStyle;
+        queryNumberFormatter = [[NSNumberFormatter alloc] init];
+        queryNumberFormatter.numberStyle = NSNumberFormatterDecimalStyle;
+        queryNumberFormatter.maximumFractionDigits = 0;
+        queryNumberFormatter.groupingSeparator = @"'";
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(queryAvailabilityDatabaseDidChange:) name:OsirixActiveLocalDatabaseDidChangeNotification object:nil];
 		
 		if( autoQuery == NO)
 			queryArrayPrefs = @"SavedQueryArray";
@@ -5716,7 +5745,18 @@ extern "C"
 
 	NSLog( @"dealloc QueryController");
 	
-	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(executeRefresh:) object:nil];
+	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(executeRefresh:) object:self];
+	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(loadPendingQueryAvailability) object:nil];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(queryOutlineViewNeedsPresentationUpdate:) object:outlineView];
+    [queryAvailabilityQueue cancelAllOperations];
+    [queryAvailabilityQueue release];
+    [queryAvailabilityCache release];
+    [pendingAvailabilityRequests release];
+    [inFlightAvailabilityKeys release];
+    [queryAvailabilityDatabase release];
+    [queryDateFormatter release];
+    [queryTimeFormatter release];
+    [queryNumberFormatter release];
 	[NSObject cancelPreviousPerformRequestsWithTarget: pressedKeys];
 	
 	[autoQueryLock lock];
@@ -6553,7 +6593,8 @@ extern "C"
 
     [selectedResultSource setStringValue: [NSString stringWithFormat:@"%@  /  %@:%d", [item valueForKey:@"calledAET"], [item valueForKey:@"hostname"], [[item valueForKey:@"port"] intValue]]];
     [outlineView deselectAll: nil];
-    [self refreshSeriesSelectionDisplay];
+    [self updateRetrieveSelectedSeriesButtonTitle];
+    [self refreshVisibleQueryCellsForKeys:nil];
 }
 
 - (NSInteger)currentSeriesHighlightFilterMask
@@ -6607,7 +6648,16 @@ extern "C"
     if( retrieveSelectedSeriesButton == nil)
         return;
 
-    NSUInteger selectedSeriesCount = [[self seriesSelectedForRetrieve] count];
+    NSUInteger selectedSeriesCount = 0;
+    for (id item in [self seriesSelectedByHighlight])
+    {
+        NSDictionary *snapshot = [self cachedQueryAvailabilityForItem:item];
+        float localFiles = [snapshot[@"count"] floatValue];
+        float totalFiles = [[item valueForKey:@"numberImages"] floatValue];
+        float percentage = [self availabilityPercentageForQueryObject:item localFileCount:&localFiles totalFileCount:&totalFiles];
+        if (percentage < 1)
+            selectedSeriesCount++;
+    }
     BOOL canRetrieve = selectedSeriesCount > 0;
     NSString *title = [NSString stringWithFormat: NSLocalizedString( @"Retrieve %@ Series", nil), N2LocalizedDecimal( selectedSeriesCount)];
     [retrieveSelectedSeriesButton setTitle: title];
@@ -6689,7 +6739,7 @@ extern "C"
 
     [self updateRetrieveSelectedSeriesButtonTitle];
     [self updateNumberOfStudiesLabel];
-    [outlineView setNeedsDisplay: YES];
+    [self refreshVisibleQueryCellsForKeys:nil];
     [outlineView displayIfNeeded];
 }
 
@@ -6991,11 +7041,19 @@ extern "C"
 
 - (void) windowDidBecomeKey:(NSNotification *)notification
 {
+    queryAvailabilityClosed = NO;
 	if( performingCFind)
-		return;
+    {
+        [self refreshVisibleQueryCellsForKeys:nil];
+        return;
+    }
 
-	[outlineView reloadData];
-	[self updateRetrieveSelectedSeriesButtonTitle];
+	[self refreshQueryAvailability];
+}
+
+- (void)windowDidResignKey:(NSNotification *)notification
+{
+    [self refreshVisibleQueryCellsForKeys:nil];
 }
 
 - (void)configureQueryWindowMinimumContentSize
@@ -7094,8 +7152,6 @@ extern "C"
     [outlineView setDelegate: self];
 	[outlineView setTarget: self];
 	[outlineView setDoubleAction:@selector(retrieveAndViewClick:)];
-	ImageAndTextCell *cellName = [[[ImageAndTextCell alloc] init] autorelease];
-	[[outlineView tableColumnWithIdentifier:@"name"] setDataCell:cellName];
 	
 	NSMenu *menu = [[[NSMenu alloc] initWithTitle:@"Tools"] autorelease];
 	NSMenuItem *item;
@@ -7124,15 +7180,6 @@ extern "C"
     
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(realtimeCFindResults:) name:@"realtimeCFindResults"  object:nil];
     
-	NSTableColumn *tableColumn = [outlineView tableColumnWithIdentifier:@"Button"];
-	NSButtonCell *buttonCell = [[[NSButtonCell alloc] init] autorelease];
-	[buttonCell setTarget: self];
-	[buttonCell setAction: @selector(retrieveClick:)];
-	[buttonCell setControlSize: NSControlSizeMini];
-	[buttonCell setImage: [NSImage imageNamed:@"InArrow.tif"]];
-	[buttonCell setBezelStyle: NSBezelStyleRoundRect]; // was NSRegularSquareBezelStyle
-	[tableColumn setDataCell: buttonCell];
-
     [self configureSeriesSelectionPanel];
 }
 
@@ -7186,6 +7233,11 @@ extern "C"
 
 - (void)windowWillClose:(NSNotification *)notification
 {
+    queryAvailabilityClosed = YES;
+    queryRefreshScheduled = NO;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(executeRefresh:) object:self];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(queryOutlineViewNeedsPresentationUpdate:) object:outlineView];
+    [self resetQueryAvailabilityCache];
     @synchronized( self)
     {
         [pendingRetrieveAndViewItems removeAllObjects];

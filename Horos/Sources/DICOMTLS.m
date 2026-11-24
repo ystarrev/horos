@@ -36,6 +36,8 @@
  ============================================================================*/
 
 #import "DICOMTLS.h"
+#import <dispatch/dispatch.h>
+#include <stdlib.h>
 
 @implementation DICOMTLS
 
@@ -112,7 +114,7 @@
 
 #pragma mark Keychain Access
 
-static NSMutableString *TLS_PRIVATE_KEY_PASSWORD = nil;
+static NSString *TLS_PRIVATE_KEY_PASSWORD = nil;
 
 + (void) eraseKeys
 {
@@ -129,17 +131,13 @@ static NSMutableString *TLS_PRIVATE_KEY_PASSWORD = nil;
 
 + (NSString*) TLS_PRIVATE_KEY_PASSWORD
 {
-    if( TLS_PRIVATE_KEY_PASSWORD == nil)
-    {
-        NSString *letters = @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-        
-        TLS_PRIVATE_KEY_PASSWORD = [[NSMutableString string] retain];
-        
-        for (int i=0; i<10; i++) {
-            [TLS_PRIVATE_KEY_PASSWORD appendFormat: @"%C", [letters characterAtIndex: arc4random() % [letters length]]];
-        }
-    }
-    
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        uint8_t bytes[32];
+        arc4random_buf(bytes, sizeof(bytes));
+        TLS_PRIVATE_KEY_PASSWORD = [[[NSData dataWithBytes:bytes length:sizeof(bytes)]
+                                     base64EncodedStringWithOptions:0] copy];
+    });
     return TLS_PRIVATE_KEY_PASSWORD;
 }
 

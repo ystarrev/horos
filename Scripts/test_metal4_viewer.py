@@ -83,7 +83,7 @@ class Metal4ViewerTests(unittest.TestCase):
         self.assertIn("frame.setUniforms(&previewUniforms)", INSETS)
 
     def test_sampler_and_all_texture_slots_are_explicit(self):
-        self.assertIn("fragmentDescriptor.maxTextureBindCount = 9", FRAME)
+        self.assertIn("fragmentDescriptor.maxTextureBindCount = 11", FRAME)
         self.assertIn("fragmentDescriptor.maxSamplerStateBindCount = 2", FRAME)
         self.assertIn("maskSampler?.gpuResourceID ?? MTLResourceID(), index: 1", FRAME)
         self.assertIn("samplerDescriptor.supportArgumentBuffers = true", SOURCE)

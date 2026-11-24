@@ -37,6 +37,16 @@
 
 #import <Cocoa/Cocoa.h>
 
+@interface HorosQueryOutlineCellView : NSTableCellView
+{
+    NSColor *_queryBackgroundColor, *_queryTextColor;
+    NSButton *_retrieveButton;
+}
+@property (nonatomic, retain) NSColor *queryBackgroundColor;
+@property (nonatomic, retain) NSColor *queryTextColor;
+@property (nonatomic, readonly) NSButton *retrieveButton;
+- (instancetype)initWithFrame:(NSRect)frame retrieveButton:(BOOL)hasButton;
+@end
 
 @interface QueryOutlineView : NSOutlineView {
 

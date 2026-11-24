@@ -1,7 +1,9 @@
 #!/bin/sh
 
+set -eu
+
 cd "$SRCROOT/Binaries"
-unzip -uo dciodvfy.zip
+unzip -oq dciodvfy.zip dciodvfy
 
 mkdir -p "$DERIVED_FILE_DIR"
 touch "$DERIVED_FILE_DIR/UnzipBinaries.stamp"

@@ -11,6 +11,12 @@ hash="$(git describe --always --tags --dirty) $(md5 -q "$path")-$(md5 -qs "$env"
 set -e; set -o xtrace; set -o pipefail
 
 source_dir="$PROJECT_DIR/$TARGET_NAME"
+# Refuse local source patches rather than silently shipping a modified library.
+if ! git -C "$source_dir" diff --quiet HEAD --; then
+    echo "error: OpenSSL has local source changes. Restore the submodule to its pinned upstream revision before building." >&2
+    exit 1
+fi
+
 cmake_dir="$TARGET_TEMP_DIR/Config"
 install_dir="$TARGET_TEMP_DIR/Install"
 
@@ -81,14 +87,13 @@ if [ -z "$arch" ]; then
     arch="$NATIVE_ARCH_ACTUAL"
 fi
 
-set +e
 if [ "$CONFIGURATION" = 'Debug' ]; then
-    ./Configure "${configure_args[@]}" debug-darwin64-$arch-cc no-shared no-engine no-tests 2>&1 | tee "$cmake_dir/configure.log"
-    configure_status=${PIPESTATUS[0]}
-else
-    ./Configure "${configure_args[@]}" darwin64-$arch-cc no-shared no-engine no-tests 2>&1 | tee "$cmake_dir/configure.log"
-    configure_status=${PIPESTATUS[0]}
+    configure_args+=( --debug )
 fi
+
+set +e
+./Configure "${configure_args[@]}" "darwin64-$arch-cc" no-shared no-tests 2>&1 | tee "$cmake_dir/configure.log"
+configure_status=${PIPESTATUS[0]}
 set -e
 if [ $configure_status -ne 0 ]; then
     echo "OpenSSL ./Configure failed with exit code $configure_status" >&2

@@ -48,9 +48,35 @@ class MacOSBaselineTests(unittest.TestCase):
         self.assertIn("scroller.scrollerStyle != NSScrollerStyleOverlay", browser)
         self.assertIn("verticalScroller.scrollerStyle == NSScrollerStyleOverlay", browser)
 
+    def test_unused_gpu_helpers_and_quartz_splash_are_removed(self):
+        retired = re.compile(r"\b(?:getGPUNames|GPUModelVRAMInfo|kIntelGPUPrefix|useQuartz|SplashQtz)\b")
+        for directory in (SOURCES, ROOT / "Nitrogen/Sources", ROOT / "Preference Panes",
+                          ROOT / "Horos/Resources"):
+            for path in directory.rglob("*"):
+                if path.suffix in (".h", ".m", ".mm", ".swift", ".xib", ".plist"):
+                    self.assertNotRegex(path.read_text(), retired, str(path))
+        self.assertNotRegex((ROOT / "Horos.xcodeproj/project.pbxproj").read_text(), retired)
+        defaults = (SOURCES / "DefaultsOsiriX.m").read_text()
+        self.assertNotIn("IOKit/", defaults)
+        splash = (SOURCES / "SplashScreen.m").read_text()
+        self.assertNotRegex(splash, r"\bvramSize\b|<Metal/|<mach/|<sys/sysctl\.h>")
+
+    def test_active_metal_memory_budget_and_splash_are_preserved(self):
+        defaults = (SOURCES / "DefaultsOsiriX.m").read_text()
+        self.assertIn("+ (long) vramSize;", (SOURCES / "DefaultsOsiriX.h").read_text())
+        self.assertIn("MTLCreateSystemDefaultDevice()", defaults)
+        self.assertIn("device.recommendedMaxWorkingSetSize", defaults)
+        self.assertIn("workingSetSize > LONG_MAX ? LONG_MAX : (long)workingSetSize", defaults)
+        self.assertIn("[self vramSize]", defaults)
+        splash = (SOURCES / "SplashScreen.m").read_text()
+        self.assertIn('return [super initWithWindowNibName:@"Splash"];', splash)
+        for name in ("about", "partners", "releaseNotes"):
+            self.assertIn("self." + name + "ContentWebView = [self configuredSplashWebViewForContainer:", splash)
+        self.assertTrue((ROOT / "Horos/Resources/Base.lproj/Splash.xib").is_file())
+
     def test_retired_json_has_no_sources_or_project_references(self):
         self.assertFalse(any((ROOT / "Nitrogen/Sources/JSON").glob("*")))
-        for project in ("Horos.xcodeproj/project.pbxproj", "Nitrogen/Nitrogen.xcodeproj/project.pbxproj"):
+        for project in ("Horos.xcodeproj/project.pbxproj",):
             objects = project_objects(project)
             for obj in objects.values():
                 self.assertNotRegex(str(obj), r"SBJSON|SBJson|AGL\.framework")
@@ -144,7 +170,7 @@ class MacOSBaselineTests(unittest.TestCase):
         for name in ("Sources/N2UserDefaults.h", "Sources/N2UserDefaults.mm",
                      "Unit Tests/N2UserDefaultsTest.h", "Unit Tests/N2UserDefaultsTest.mm"):
             self.assertFalse((ROOT / "Nitrogen" / name).exists(), name)
-        for project in ("Horos.xcodeproj/project.pbxproj", "Nitrogen/Nitrogen.xcodeproj/project.pbxproj"):
+        for project in ("Horos.xcodeproj/project.pbxproj",):
             self.assertNotIn("N2UserDefaults", (ROOT / project).read_text())
             objects = project_objects(project)
             for obj in objects.values():

@@ -89,8 +89,6 @@ NSString* const OsirixSyncNotification = @"sync";
 NSString* const OsirixAddROINotification = @"addROI";
 NSString* const OsirixLabelGLFontChangeNotification = @"changeLabelGLFontNotification";
 NSString* const OsirixUpdateViewNotification = @"updateView";
-NSString* const KFSplitViewDidCollapseSubviewNotification = @"KFSplitViewDidCollapseSubviewNotification";
-NSString* const KFSplitViewDidExpandSubviewNotification = @"KFSplitViewDidExpandSubviewNotification";
 
 NSString* const OsirixActiveLocalDatabaseDidChangeNotification = @"OsirixActiveLocalDatabaseDidChangeNotification";
 

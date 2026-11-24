@@ -5,7 +5,14 @@ import Metal
 import simd
 
 enum MetalTextureLimits {
+    static let maximum2DTextureDimension = 16_384
     static let maximum3DTextureDimension = 2_048
+
+    static func supports2DTexture(width: Int, height: Int) -> Bool {
+        width > 0 && height > 0
+            && width <= maximum2DTextureDimension
+            && height <= maximum2DTextureDimension
+    }
 
     static func supports3DTexture(width: Int, height: Int, depth: Int) -> Bool {
         width > 0 && height > 0 && depth > 0
@@ -1373,6 +1380,7 @@ final class MetalSeriesTextureCache {
         func storedSlice(at index: Int, reader: SwiftDICOMReader, geometry: MetalViewerSliceGeometry) -> MetalStoredInt16PixelData? {
             guard sourceRevisions[reader.sourcePath] == reader.fileRevision,
                   substitutedSliceIndexes.contains(index) == false,
+                  texture.textureType == .type3D,
                   texture.storageMode == .shared,
                   textureKind != .rescaledFloat,
                   dimensions.x == Int(geometry.width), dimensions.y == Int(geometry.height),

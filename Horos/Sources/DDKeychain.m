@@ -36,38 +36,59 @@
  ============================================================================*/
 
 #import "DDKeychain.h"
-#import "DICOMTLS.h"
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static NSMutableDictionary *lockedFiles = nil;
 static NSRecursiveLock *lockFile = nil;
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-
-/*
- * Function: SSLSecPolicyCopy
- * Purpose:
- *   Returns a copy of the SSL policy.
- */
-static OSStatus SSLSecPolicyCopy(SecPolicyRef *ret_policy)
+// Stage exports in an owner-only file, then publish the complete file without
+// following an existing destination symlink or exposing partial key material.
+static BOOL DDKeychainWritePrivateData(NSData *data, NSString *path)
 {
-	SecPolicyRef policy;
-	SecPolicySearchRef policy_search;
-	OSStatus status;
-	
-	*ret_policy = NULL;
-	status = SecPolicySearchCreate(CSSM_CERT_X_509v3, &CSSMOID_APPLE_TP_SSL, NULL, &policy_search);
-    if (status == errSecSuccess) {
-        status = SecPolicySearchCopyNext(policy_search, &policy);
-        
-        if (status == errSecSuccess)
-            *ret_policy = policy;
-	
-        CFRelease(policy_search);
+    if (!data || !path.length)
+        return NO;
+
+    char *temporaryPath = strdup([[path stringByAppendingString:@".XXXXXX"] fileSystemRepresentation]);
+    if (!temporaryPath)
+        return NO;
+
+    int descriptor = mkstemp(temporaryPath);
+    int failure = descriptor < 0 ? errno : 0;
+    if (descriptor >= 0)
+    {
+        if (fcntl(descriptor, F_SETFD, FD_CLOEXEC) < 0 || fchmod(descriptor, S_IRUSR | S_IWUSR) < 0)
+            failure = errno;
+
+        const uint8_t *bytes = data.bytes;
+        NSUInteger offset = 0;
+        while (!failure && offset < data.length)
+        {
+            ssize_t count = write(descriptor, bytes + offset, data.length - offset);
+            if (count < 0 && errno == EINTR)
+                continue;
+            if (count <= 0)
+                failure = count < 0 ? errno : EIO;
+            else
+                offset += (NSUInteger)count;
+        }
+        if (close(descriptor) < 0 && !failure)
+            failure = errno;
+        if (!failure && rename(temporaryPath, [path fileSystemRepresentation]) < 0)
+            failure = errno;
+        if (failure)
+            unlink(temporaryPath);
     }
-    
-	return (status);
+    free(temporaryPath);
+
+    if (failure)
+        NSLog(@"Keychain export could not write %@: %s", path, strerror(failure));
+    return failure == 0;
 }
 
 
@@ -153,48 +174,11 @@ static OSStatus SSLSecPolicyCopy(SecPolicyRef *ret_policy)
 	}
 }
 
-/**
- * Simple utility class to convert a SecKeychainAttrType into a string suitable for printing/logging.
-**/
-+ (NSString *)stringForSecKeychainAttrType:(SecKeychainAttrType)attrType
-{
-	switch(attrType)
-	{
-		case kSecCreationDateItemAttr       : return @"kSecCreationDateItemAttr";
-		case kSecModDateItemAttr            : return @"kSecModDateItemAttr";
-		case kSecDescriptionItemAttr        : return @"kSecDescriptionItemAttr";
-		case kSecCommentItemAttr            : return @"kSecCommentItemAttr";
-		case kSecCreatorItemAttr            : return @"kSecCreatorItemAttr";
-		case kSecTypeItemAttr               : return @"kSecTypeItemAttr";
-		case kSecScriptCodeItemAttr         : return @"kSecScriptCodeItemAttr";
-		case kSecLabelItemAttr              : return @"kSecLabelItemAttr";
-		case kSecInvisibleItemAttr          : return @"kSecInvisibleItemAttr";
-		case kSecNegativeItemAttr           : return @"kSecNegativeItemAttr";
-		case kSecCustomIconItemAttr         : return @"kSecCustomIconItemAttr";
-		case kSecAccountItemAttr            : return @"kSecAccountItemAttr";
-		case kSecServiceItemAttr            : return @"kSecServiceItemAttr";
-		case kSecGenericItemAttr            : return @"kSecGenericItemAttr";
-		case kSecSecurityDomainItemAttr     : return @"kSecSecurityDomainItemAttr";
-		case kSecServerItemAttr             : return @"kSecServerItemAttr";
-		case kSecAuthenticationTypeItemAttr : return @"kSecAuthenticationTypeItemAttr";
-		case kSecPortItemAttr               : return @"kSecPortItemAttr";
-		case kSecPathItemAttr               : return @"kSecPathItemAttr";
-		case kSecVolumeItemAttr             : return @"kSecVolumeItemAttr";
-		case kSecAddressItemAttr            : return @"kSecAddressItemAttr";
-		case kSecSignatureItemAttr          : return @"kSecSignatureItemAttr";
-		case kSecProtocolItemAttr           : return @"kSecProtocolItemAttr";
-		case kSecCertificateType            : return @"kSecCertificateType";
-		case kSecCertificateEncoding        : return @"kSecCertificateEncoding";
-		case kSecCrlType                    : return @"kSecCrlType";
-		case kSecCrlEncoding                : return @"kSecCrlEncoding";
-		case kSecAlias                      : return @"kSecAlias";
-		default                             : return @"Unknown";
-	}
-}
-
 + (NSString *)stringForError:(OSStatus)status;
 {
 	CFStringRef msg = SecCopyErrorMessageString(status, NULL);
+	if (!msg)
+		return [NSString stringWithFormat:@"Security error %ld", (long)status];
 	NSString *errorMsg = [NSString stringWithString:(NSString*)msg];
 	CFRelease(msg);
 	
@@ -205,388 +189,293 @@ static OSStatus SSLSecPolicyCopy(SecPolicyRef *ret_policy)
 
 
 + (NSArray *)KeychainAccessCertificatesList {
-    CFArrayRef searchList;
-    SecKeychainCopySearchList (&searchList);
-    
-    CFTypeRef   arrayRef     = NULL;
-    NSDictionary * dict = @{
-                            (id) kSecClass: (id) kSecClassIdentity,
-                            (id) kSecMatchLimit: (id) kSecMatchLimitAll,
-                            (id) kSecReturnAttributes: (id) kCFBooleanTrue,
-                            (id) kSecReturnRef: (id) kCFBooleanTrue,
-                            };
-    
-    OSStatus err = SecItemCopyMatching((CFDictionaryRef) dict, &arrayRef);
-
-    if (err != errSecSuccess) {
-        if (err == errSecItemNotFound)
-            return [NSArray array];
-        NSLog(@"%@:%s: SecItemCopyMatching failed: %@", [[self class] description],
-              __PRETTY_FUNCTION__, [DDKeychain stringForError:err]);
+    NSDictionary *query = @{
+        (id)kSecClass: (id)kSecClassIdentity,
+        (id)kSecMatchLimit: (id)kSecMatchLimitAll,
+        (id)kSecReturnAttributes: @YES,
+        (id)kSecReturnRef: @YES
+    };
+    CFTypeRef matches = NULL;
+    OSStatus status = SecItemCopyMatching((CFDictionaryRef)query, &matches);
+    if (status != errSecSuccess)
+    {
+        if (matches)
+            CFRelease(matches);
+        if (status == errSecItemNotFound)
+            return @[];
+        NSLog(@"SecItemCopyMatching identities: %@", [self stringForError:status]);
         return nil;
     }
-    
-    NSMutableArray * found = [NSMutableArray array];
-    
-    for(int i = 0; i < CFArrayGetCount(arrayRef); i++) {
-        NSDictionary * attr = (__bridge NSDictionary *)(CFArrayGetValueAtIndex(arrayRef, i));
-        /*NSString * label = (NSString *)[attr objectForKey:(id)kSecAttrLabel];*/
-        
-        if (YES)  {
-            SecIdentityRef identityRef = (__bridge SecIdentityRef)([attr objectForKey:(id)kSecValueRef]);
-            SecCertificateRef certRef;
-            err = SecIdentityCopyCertificate(identityRef, &certRef);
-            if (err != errSecSuccess) {
-                NSLog(@"%@:%s: SecIdentityCopyCertificate failed: %@ (skipping %@)", [[self class] description],
-                      __PRETTY_FUNCTION__, [DDKeychain stringForError:err], identityRef);
-                goto skip;
-            }
 
-            NSDictionary * valRef = CFBridgingRelease(SecCertificateCopyValues(certRef, nil, nil));
+    NSMutableArray *found = [NSMutableArray array];
+    if (!matches || CFGetTypeID(matches) != CFArrayGetTypeID())
+    {
+        if (matches)
+            CFRelease(matches);
+        return found;
+    }
 
-#if 0
-            SecKeychainRef keychainRef;
-            err = SecKeychainItemCopyKeychain((SecKeychainItemRef)identityRef, &keychainRef);
-            if (err != errSecSuccess) {
-                NSLog(@"%@:%s: SecKeychainItemCopyKeychain failed: %@ (skipping %@)", [[self class] description],
-                      __PRETTY_FUNCTION__, [DDKeychain stringForError:err], identityRef);
-                goto skip;
-            };
-            
-            char path[PATH_MAX];
-            UInt32 len = sizeof(path);
-            err = SecKeychainGetPath(keychainRef, &len, path);
-            if (err != errSecSuccess) {
-                NSLog(@"%@:%s: SecKeychainGetPath failed: %@ (skipping %@)", [[self class] description],
-                      __PRETTY_FUNCTION__, [DDKeychain stringForError:err], identityRef);
-                goto skip;
-            };
-            NSLog(@"%@: %s",[valRef objectForKey:(__bridge id)(kSecOIDCommonName)], path);
-#endif
-            
-            // Skip certs which cannot be used. Page 29 of ITU-T Rec. X.509 (11/2008):
-            //
-            // KeyUsage  ::=  BIT STRING {
-            //    digitalSignature  (0),
-            //    contentCommitment (1),
-            //    keyEncipherment   (2),
-            //    dataEncipherment  (3),
-            //    keyAgreement      (4),
-            //    keyCertSign       (5),
-            //    cRLSign           (6),
-            //    encipherOnly      (7),
-            //    decipherOnly      (8),
-            //
-            NSDictionary * keyUsage = [valRef objectForKey:(__bridge id)(kSecOIDKeyUsage)];
-            NSInteger flag = keyUsage ? [[keyUsage objectForKey:@"value"] integerValue] : 0;
-            
-            CFBooleanRef invisible = (CFBooleanRef) [valRef objectForKey:(__bridge id)(kSecAttrIsInvisible)];
-            
-            // Value of 0 is implies any use - seems to be passed by apple if none is set.
-            //
-            if (invisible == kCFBooleanTrue)
-                goto skip;
-            
-            if ((flag != 0)&& ((flag & 1) == 0))
-                goto skip;
-                
-                [found addObject:(__bridge id)(identityRef)];
-        skip:
-            CFRelease(certRef);
+    for (NSDictionary *attributes in (NSArray *)matches)
+    {
+        if ([[attributes objectForKey:(id)kSecAttrIsInvisible] boolValue])
+            continue;
+        SecIdentityRef identity = (SecIdentityRef)[attributes objectForKey:(id)kSecValueRef];
+        if (!identity || CFGetTypeID(identity) != SecIdentityGetTypeID())
+            continue;
+
+        SecCertificateRef certificate = NULL;
+        status = SecIdentityCopyCertificate(identity, &certificate);
+        if (status != errSecSuccess || !certificate)
+        {
+            if (certificate)
+                CFRelease(certificate);
+            NSLog(@"SecIdentityCopyCertificate: %@", [self stringForError:status]);
+            continue;
         }
-    };
-    if (arrayRef)
-        CFRelease(arrayRef);
-    if (searchList)
-        CFRelease(searchList);
 
+        CFErrorRef error = NULL;
+        CFDictionaryRef values = SecCertificateCopyValues(certificate, (CFArrayRef)@[(id)kSecOIDKeyUsage], &error);
+        CFRelease(certificate);
+        if (!values)
+        {
+            NSLog(@"Could not read certificate key usage: %@", (NSError *)error);
+            if (error)
+                CFRelease(error);
+            continue;
+        }
+        NSDictionary *usage = [(NSDictionary *)values objectForKey:(id)kSecOIDKeyUsage];
+        id usageValue = [usage objectForKey:(id)kSecPropertyKeyValue];
+        NSUInteger flags = [usageValue respondsToSelector:@selector(unsignedIntegerValue)]
+            ? [usageValue unsignedIntegerValue] : 0;
+        // A missing/zero KeyUsage permits any use; otherwise require digitalSignature.
+        if (!flags || (flags & 1))
+            [found addObject:(id)identity];
+        CFRelease(values);
+        if (error)
+            CFRelease(error);
+    }
+    CFRelease(matches);
     return found;
 }
 
 + (void)KeychainAccessExportTrustedCertificatesToDirectory:(NSString*)directory;
 {
-	BOOL isDirectory, directoryExists;
-	
-	directoryExists = [[NSFileManager defaultManager] fileExistsAtPath:directory isDirectory:&isDirectory];
-	if(directoryExists) return;
-	if(!directoryExists)[[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:NO attributes:nil error:nil];
-		
-	int domains[3] = {kSecTrustSettingsDomainUser, kSecTrustSettingsDomainAdmin, kSecTrustSettingsDomainSystem};
-	
-	CFArrayRef certArray = NULL;
-	OSStatus status;
-	CFIndex numCerts, dex;
-	int i;
-	for (i=0; i<3; i++)
-	{
-		status = SecTrustSettingsCopyCertificates(domains[i], &certArray);
-		if(status) cssmPerror("SecTrustSettingsCopyCertificates", status);
-		
-		if( certArray)
-		{
-			numCerts = CFArrayGetCount(certArray);
+    NSFileManager *fileManager = [NSFileManager defaultManager];
+    if ([fileManager fileExistsAtPath:directory])
+        return;
+    NSError *error = nil;
+    if (![fileManager createDirectoryAtPath:directory withIntermediateDirectories:NO
+                               attributes:@{NSFilePosixPermissions: @(0700)} error:&error])
+    {
+        NSLog(@"Could not create TLS certificate directory: %@", error);
+        return;
+    }
 
-			for(dex=0; dex<numCerts; dex++)
-			{
-				SecCertificateRef certRef = (SecCertificateRef)CFArrayGetValueAtIndex(certArray, dex);			
-				CFDataRef certificateDataRef = NULL;
-				status = SecKeychainItemExport(certRef, kSecFormatX509Cert, kSecItemPemArmour, NULL, &certificateDataRef);
-				
-				if(status==0)
-				{
-					NSString *path = [directory stringByAppendingPathComponent:[NSString stringWithFormat:@"%d_%d.pem", i, (int) dex]];
-					if(![[NSFileManager defaultManager] fileExistsAtPath:path])
-						[(NSData*)certificateDataRef writeToFile:path atomically:YES];
-				}
-				else NSLog(@"SecKeychainItemExport : error : %@", [DDKeychain stringForError:status]);
-				
-			}
-			
-			CFRelease(certArray);
-			certArray = NULL;
-		}
-	}
+    const SecTrustSettingsDomain domains[] = {
+        kSecTrustSettingsDomainUser, kSecTrustSettingsDomainAdmin, kSecTrustSettingsDomainSystem
+    };
+    for (NSUInteger domainIndex = 0; domainIndex < sizeof(domains) / sizeof(domains[0]); domainIndex++)
+    {
+        CFArrayRef certificates = NULL;
+        OSStatus status = SecTrustSettingsCopyCertificates(domains[domainIndex], &certificates);
+        if (status != errSecSuccess)
+        {
+            if (certificates)
+                CFRelease(certificates);
+            if (status != errSecNoTrustSettings)
+                NSLog(@"SecTrustSettingsCopyCertificates: %@", [self stringForError:status]);
+            continue;
+        }
+        if (!certificates)
+            continue;
+
+        for (CFIndex index = 0; index < CFArrayGetCount(certificates); index++)
+        {
+            SecCertificateRef certificate = (SecCertificateRef)CFArrayGetValueAtIndex(certificates, index);
+            CFDataRef pem = NULL;
+            status = SecItemExport(certificate, kSecFormatX509Cert, kSecItemPemArmour, NULL, &pem);
+            if (status == errSecSuccess && pem)
+            {
+                NSString *name = [NSString stringWithFormat:@"%lu_%ld.pem", (unsigned long)domainIndex, (long)index];
+                DDKeychainWritePrivateData((NSData *)pem, [directory stringByAppendingPathComponent:name]);
+            }
+            else
+                NSLog(@"SecItemExport certificate: %@", [self stringForError:status]);
+            if (pem)
+                CFRelease(pem);
+        }
+        CFRelease(certificates);
+    }
 }
 
 // Returns a reference to the preferred identity, or NULL if none was found.
 // Call the CFRelease function to release this object when you are finished with it.
-+ (SecIdentityRef)KeychainAccessPreferredIdentityForName:(NSString*)name keyUse:(int)keyUse;
++ (SecIdentityRef)KeychainAccessPreferredIdentityForName:(NSString*)name;
 {
-	SecIdentityRef identity = NULL;
-	OSStatus status = SecIdentityCopyPreference((CFStringRef)name, keyUse, NULL, &identity);
-	if(status!=0) NSLog(@"KeychainAccessPreferredIdentityForName:%@ keyUse: error: %@", name, [DDKeychain stringForError:status]);
-	return identity;
+    if (!name.length)
+        return NULL;
+    // The modern API also finds preferences saved with the legacy ANY key usage.
+    return SecIdentityCopyPreferred((CFStringRef)name, NULL, NULL);
 }
 
-+ (void)KeychainAccessSetPreferredIdentity:(SecIdentityRef)identity forName:(NSString*)name keyUse:(int)keyUse;
++ (void)KeychainAccessSetPreferredIdentity:(SecIdentityRef)identity forName:(NSString*)name;
 {
-	if(identity)
+	if(identity && name.length)
 	{
-		OSStatus status = SecIdentitySetPreference(identity, (CFStringRef)name, keyUse);
-		if(status!=0) NSLog(@"KeychainAccessSetPreferredIdentity:forName:keyUse: error: %@", [DDKeychain stringForError:status]);
+		OSStatus status = SecIdentitySetPreferred(identity, (CFStringRef)name, NULL);
+		if(status!=errSecSuccess) NSLog(@"KeychainAccessSetPreferredIdentity:forName: error: %@", [DDKeychain stringForError:status]);
 	}
 }	
 
 + (NSString*)KeychainAccessCertificateCommonNameForIdentity:(SecIdentityRef)identity;
 {
-	NSString *name = nil;
-	if(identity)
-	{		
-		SecCertificateRef certificateRef = NULL;
-		SecIdentityCopyCertificate(identity, &certificateRef);
-		if(certificateRef)
-		{
-			CFStringRef commonName = NULL;
-			OSStatus status = SecCertificateCopyCommonName(certificateRef, &commonName);
-			if(status==0)
-			{
-				name = [NSString stringWithString:(NSString*)commonName];
-				CFRelease(commonName);
-			}
-			else NSLog(@"KeychainAccessCertificateCommonNameForIdentity: error: %@", [DDKeychain stringForError:status]);
-			
-			CFRelease(certificateRef);
-		}		
-	}	
-	return name;
+    if (!identity)
+        return nil;
+    SecCertificateRef certificate = NULL;
+    OSStatus status = SecIdentityCopyCertificate(identity, &certificate);
+    if (status != errSecSuccess || !certificate)
+    {
+        if (certificate)
+            CFRelease(certificate);
+        return nil;
+    }
+    CFStringRef commonName = NULL;
+    status = SecCertificateCopyCommonName(certificate, &commonName);
+    if (status != errSecSuccess || !commonName)
+    {
+        if (commonName)
+            CFRelease(commonName);
+        commonName = SecCertificateCopySubjectSummary(certificate);
+    }
+    NSString *name = commonName ? [[(NSString *)commonName copy] autorelease] : nil;
+    if (commonName)
+        CFRelease(commonName);
+    CFRelease(certificate);
+    return name;
 }
 
-/*
- * The following method returns the correct icon for a certificate:
- *	- the blue icon for "Standard certificates"
- *	- the gold icon for "Self signed certificates"
- *
- *	The hypothese is : if the subject == the issuer then it is a Self signed certificate
- *	It _seems_ to work (Joris)
- */
 + (NSImage*)KeychainAccessCertificateIconForIdentity:(SecIdentityRef)identity;
 {
-	NSImage *icon = nil;
-	
-	if(identity)
-	{	
-		SecCertificateRef certificateRef = NULL;
-		SecIdentityCopyCertificate(identity, &certificateRef);	
-		if(certificateRef)
-		{
-			const CSSM_X509_NAME *subject, *issuer;
-			SecCertificateGetSubject(certificateRef, &subject);
-			SecCertificateGetIssuer(certificateRef, &issuer);
-			
-			BOOL equal = YES;
-			if(subject->numberOfRDNs==issuer->numberOfRDNs)
-			{
-				int i, j;
-				for (i=0; i<subject->numberOfRDNs; i++)
-				{
-					CSSM_X509_RDN issuerRDN = issuer->RelativeDistinguishedName[i];
-					CSSM_X509_RDN subjectRDN = subject->RelativeDistinguishedName[i];
-										
-					if(issuerRDN.numberOfPairs==subjectRDN.numberOfPairs)
-					{
-						for (j=0; j<subjectRDN.numberOfPairs; j++)
-						{
-							CSSM_X509_TYPE_VALUE_PAIR issuerVP = issuerRDN.AttributeTypeAndValue[j];
-							CSSM_X509_TYPE_VALUE_PAIR subjectVP = subjectRDN.AttributeTypeAndValue[j];
+    if (!identity)
+        return nil;
+    SecCertificateRef certificate = NULL;
+    OSStatus status = SecIdentityCopyCertificate(identity, &certificate);
+    if (status != errSecSuccess || !certificate)
+    {
+        if (certificate)
+            CFRelease(certificate);
+        return nil;
+    }
 
-							NSData *issuerVPData = [NSData dataWithBytes:issuerVP.value.Data length:issuerVP.value.Length];
-							NSData *subjectVPData = [NSData dataWithBytes:subjectVP.value.Data length:subjectVP.value.Length];
-							
-							if ([issuerVPData isEqualToData:subjectVPData])
-								equal &= YES;
-							else
-							{
-								equal = NO;
-								break;
-							}
-						}
-					}
-					else
-					{
-						equal = NO;
-						break;
-					}
-				}
-			}
-			else
-				equal = NO;
-
-			CFRelease(certificateRef);
-			
-			if(equal)
-			{
-				// Self signed certificate
-				icon = [NSImage imageNamed:@"CertSmallRoot.tif"];
-			}
-			else 
-			{
-				// Standard certificate
-				icon = [NSImage imageNamed:@"CertSmallStd.tif"];
-			}
-		}	
-	}	
-	return icon;
+    CFDataRef subject = SecCertificateCopyNormalizedSubjectSequence(certificate);
+    CFDataRef issuer = SecCertificateCopyNormalizedIssuerSequence(certificate);
+    // Preserve the self-issued badge heuristic for display only, never for trust.
+    BOOL selfIssued = subject && issuer && CFEqual(subject, issuer);
+    if (subject)
+        CFRelease(subject);
+    if (issuer)
+        CFRelease(issuer);
+    CFRelease(certificate);
+    return [NSImage imageNamed:selfIssued ? @"CertSmallRoot.tif" : @"CertSmallStd.tif"];
 }
 
 + (NSArray*)KeychainAccessCertificateChainForIdentity:(SecIdentityRef)identity;
 {
-	OSStatus status;
-    NSArray *returnedValue = nil;
-    
-	if(identity)
-	{		
-		SecCertificateRef certificateRef = NULL;
-		SecIdentityCopyCertificate(identity, &certificateRef);
-		
-		if(certificateRef)
-		{
-			SecPolicyRef sslPolicy = NULL;		
-			status = SSLSecPolicyCopy(&sslPolicy);
-			
-			if(status==0)
-			{
-				if(sslPolicy)
-				{
-					SecTrustRef trust = NULL;
-					status = SecTrustCreateWithCertificates((CFArrayRef)[NSArray arrayWithObject:(id)certificateRef], sslPolicy, &trust);
-					if(status==0)
-					{
-						SecTrustResultType result;
-						status = SecTrustEvaluate(trust, &result);
-						
-						if(status==0)
-						{
-							CFArrayRef certChain;
-							CSSM_TP_APPLE_EVIDENCE_INFO *statusChain;
-							status = SecTrustGetResult(trust, &result, &certChain, &statusChain);
-							if(status==0)
-							{
-								NSArray *certificatesChain = [NSArray arrayWithArray:(NSArray*)certChain];
-								CFRelease(certChain);
-								returnedValue = certificatesChain;
-							}
-							else NSLog(@"SecTrustGetResult : error : %@", [DDKeychain stringForError:status]);
-						}
-						else NSLog(@"SecTrustEvaluate : error : %@", [DDKeychain stringForError:status]);	
-						
-						CFRelease(trust);
-					}
-					else NSLog(@"SecTrustCreateWithCertificates : error : %@", [DDKeychain stringForError:status]);
+    if (!identity)
+        return nil;
+    SecCertificateRef certificate = NULL;
+    OSStatus status = SecIdentityCopyCertificate(identity, &certificate);
+    if (status != errSecSuccess || !certificate)
+    {
+        if (certificate)
+            CFRelease(certificate);
+        return nil;
+    }
 
-					CFRelease(sslPolicy);
-				}
-			}
-			else NSLog(@"SSLSecPolicyCopy : error : %@", [DDKeychain stringForError:status]);
-
-			CFRelease(certificateRef);
-		}
-	}
-	return returnedValue;
+    NSArray *result = @[(id)certificate];
+    SecPolicyRef policy = SecPolicyCreateSSL(YES, NULL);
+    SecTrustRef trust = NULL;
+    if (policy)
+    {
+        status = SecTrustCreateWithCertificates(certificate, policy, &trust);
+        if (status == errSecSuccess && trust)
+        {
+            // Build a chain for the certificate inspector, including untrusted
+            // identities. This result is not a TLS peer-acceptance decision.
+            CFErrorRef error = NULL;
+            (void)SecTrustEvaluateWithError(trust, &error);
+            CFArrayRef chain = SecTrustCopyCertificateChain(trust);
+            if (chain && CFArrayGetCount(chain) > 0)
+                result = [NSArray arrayWithArray:(NSArray *)chain];
+            if (chain)
+                CFRelease(chain);
+            if (error)
+                CFRelease(error);
+        }
+        else
+            NSLog(@"SecTrustCreateWithCertificates: %@", [self stringForError:status]);
+        if (trust)
+            CFRelease(trust);
+        CFRelease(policy);
+    }
+    CFRelease(certificate);
+    return result;
 }
 
 + (void)KeychainAccessExportCertificateForIdentity:(SecIdentityRef)identity toPath:(NSString*)path;
 {
-	if([[NSFileManager defaultManager] fileExistsAtPath:path]) return;
-	
-	SecCertificateRef certificate = NULL;
-	OSStatus status = SecIdentityCopyCertificate(identity, &certificate);
-	if(status==0)
-	{
-		CFDataRef certificateDataRef = NULL;
-		status = SecKeychainItemExport(certificate, kSecFormatX509Cert, kSecItemPemArmour, NULL, &certificateDataRef);
-		
-		if(status==0)
-		{
-			[(NSData*)certificateDataRef writeToFile:path atomically:YES];
-		}
-		else NSLog(@"SecKeychainItemExport : error : %@", [DDKeychain stringForError:status]);
-		
-		CFRelease(certificate);	
-	}
-	else NSLog(@"SecIdentityCopyCertificate : error : %@", [DDKeychain stringForError:status]);	
+    if (!identity || !path.length || [[NSFileManager defaultManager] fileExistsAtPath:path])
+        return;
+
+    SecCertificateRef certificate = NULL;
+    OSStatus status = SecIdentityCopyCertificate(identity, &certificate);
+    if (status != errSecSuccess || !certificate)
+    {
+        if (certificate)
+            CFRelease(certificate);
+        NSLog(@"SecIdentityCopyCertificate: %@", [self stringForError:status]);
+        return;
+    }
+
+    CFDataRef pem = NULL;
+    status = SecItemExport(certificate, kSecFormatX509Cert, kSecItemPemArmour, NULL, &pem);
+    if (status == errSecSuccess && pem)
+        DDKeychainWritePrivateData((NSData *)pem, path);
+    else
+        NSLog(@"SecItemExport certificate: %@", [self stringForError:status]);
+    if (pem)
+        CFRelease(pem);
+    CFRelease(certificate);
 }
 
 + (void)KeychainAccessExportPrivateKeyForIdentity:(SecIdentityRef)identity toPath:(NSString*)path cryptWithPassword:(NSString*)password;
 {
-	if([[NSFileManager defaultManager] fileExistsAtPath:path]) return;
-		
-	SecKeyRef privateKey = NULL;
-	OSStatus status = SecIdentityCopyPrivateKey(identity, &privateKey);
-	if(status==0)
-	{
-		CFDataRef privateKeyDataRef = NULL;
-		SecKeyImportExportParameters exportParameters = {.passphrase=(CFStringRef)password};
-		
-		status = SecKeychainItemExport(privateKey, kSecFormatPKCS12, 0, &exportParameters, &privateKeyDataRef);
-		
-		if(status==0)
-		{
-			[(NSData*)privateKeyDataRef writeToFile:[path stringByAppendingPathExtension:@"p12"] atomically:YES];
-			
-			// convert the private key file from PKCS#12 format to PEM format:
-			// $ openssl pkcs12 -in key.p12 -out key.pem -passin pass:passwordIN -passout pass:passwordOUT
-			
-			NSArray *args = [NSArray arrayWithObjects:	@"pkcs12",
-							 @"-in", [path stringByAppendingPathExtension:@"p12"],
-							 @"-out", path,
-							 @"-passin", [NSString stringWithFormat:@"pass:%@", password],
-							 @"-passout", [NSString stringWithFormat:@"pass:%@", password], nil];
-			
-			NSTask *convertTask = [[[NSTask alloc] init] autorelease];
-			[convertTask setLaunchPath:@"/usr/bin/openssl"];
-			[convertTask setArguments:args];
-			[convertTask launch];
-			
-            while( [convertTask isRunning])
-                [NSThread sleepForTimeInterval: 0.1];
-            
-			[[NSFileManager defaultManager] removeItemAtPath:[path stringByAppendingPathExtension:@"p12"] error:NULL]; // remove the .p12 file
-		}
-		else NSLog(@"SecKeychainItemExport : error : %@", [DDKeychain stringForError:status]);
-		
-		CFRelease(privateKey);
-	}
-	else NSLog(@"SecIdentityCopyPrivateKey : error : %@", [DDKeychain stringForError:status]);			
+    if (!identity || !path.length || !password.length || [[NSFileManager defaultManager] fileExistsAtPath:path])
+        return;
+
+    SecKeyRef privateKey = NULL;
+    OSStatus status = SecIdentityCopyPrivateKey(identity, &privateKey);
+    if (status != errSecSuccess || !privateKey)
+    {
+        if (privateKey)
+            CFRelease(privateKey);
+        NSLog(@"SecIdentityCopyPrivateKey: %@", [self stringForError:status]);
+        return;
+    }
+
+    CFDataRef pem = NULL;
+    SecItemImportExportKeyParameters parameters = {
+        .version = SEC_KEY_IMPORT_EXPORT_PARAMS_VERSION,
+        .passphrase = (CFStringRef)password
+    };
+    status = SecItemExport(privateKey, kSecFormatWrappedPKCS8, kSecItemPemArmour, &parameters, &pem);
+    if (status == errSecSuccess && pem)
+        DDKeychainWritePrivateData((NSData *)pem, path);
+    else
+        NSLog(@"SecItemExport private key: %@", [self stringForError:status]);
+    if (pem)
+        CFRelease(pem);
+    CFRelease(privateKey);
 }
 
 + (void)KeychainAccessOpenCertificatePanelForIdentity:(SecIdentityRef)identity;
@@ -597,9 +486,8 @@ static OSStatus SSLSecPolicyCopy(SecPolicyRef *ret_policy)
 		SecIdentityCopyCertificate(identity, &certificateRef);
 		if(certificateRef)
 		{
-			NSMutableArray *certificates = [NSMutableArray arrayWithObject:(id)certificateRef];
-			NSArray *certificateChain = [DDKeychain KeychainAccessCertificateChainForIdentity:identity];
-			[certificates addObjectsFromArray:certificateChain];
+			NSArray *certificateChain = [self KeychainAccessCertificateChainForIdentity:identity];
+			NSArray *certificates = certificateChain.count ? certificateChain : @[(id)certificateRef];
 			
 			[[SFCertificatePanel sharedCertificatePanel] runModalForCertificates:certificates showGroup:YES];		
 			CFRelease(certificateRef);
@@ -613,7 +501,7 @@ static OSStatus SSLSecPolicyCopy(SecPolicyRef *ret_policy)
 // Call the CFRelease function to release this object when you are finished with it.
 + (SecIdentityRef)identityForLabel:(NSString*)label;
 {
-	return [DDKeychain KeychainAccessPreferredIdentityForName:label keyUse:CSSM_KEYUSE_ANY];
+	return [self KeychainAccessPreferredIdentityForName:label];
 }
 
 + (NSString*)certificateNameForLabel:(NSString*)label;
@@ -623,7 +511,7 @@ static OSStatus SSLSecPolicyCopy(SecPolicyRef *ret_policy)
 	NSString *name = nil;
 	if(identity)
 	{
-		name = [NSString stringWithString:[DDKeychain KeychainAccessCertificateCommonNameForIdentity:identity]];
+		name = [self KeychainAccessCertificateCommonNameForIdentity:identity];
 		CFRelease(identity);
 	}
 	
@@ -658,11 +546,16 @@ static OSStatus SSLSecPolicyCopy(SecPolicyRef *ret_policy)
 
 + (void)generatePseudoRandomFileToPath:(NSString*)path;
 {
-	NSPoint mouseLocation = [NSEvent mouseLocation];
-	NSTimeInterval time = [[NSDate date] timeIntervalSince1970];
-
-	NSString *string = [NSString stringWithFormat:@"%f%f%lf", mouseLocation.x, mouseLocation.y, time];
-	[string writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    uint8_t bytes[64];
+    int status = SecRandomCopyBytes(kSecRandomDefault, sizeof(bytes), bytes);
+    if (status != errSecSuccess)
+    {
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"Could not generate TLS seed: %@", [self stringForError:status]];
+        return;
+    }
+    if (!DDKeychainWritePrivateData([NSData dataWithBytes:bytes length:sizeof(bytes)], path))
+        [NSException raise:NSInternalInconsistencyException format:@"Could not write TLS seed file %@", path];
 }
 
 + (void)lockFile:(NSString*)path;
@@ -718,7 +611,5 @@ static OSStatus SSLSecPolicyCopy(SecPolicyRef *ret_policy)
 {
 	[lockFile unlock];
 }
-
-#pragma clang diagnostic pop
 
 @end

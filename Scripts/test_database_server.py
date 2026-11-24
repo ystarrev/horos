@@ -110,8 +110,7 @@ class DatabaseServerTests(unittest.TestCase):
         build_id, file_id = entries[0]
         self.assertEqual(PROJECT.count(build_id + " /* HorosDatabaseServer.swift in Sources */"), 2)
         self.assertEqual(PROJECT.count(file_id + " /* HorosDatabaseServer.swift */"), 3)
-        for project in (PROJECT, (ROOT / "Nitrogen/Nitrogen.xcodeproj/project.pbxproj").read_text()):
-            self.assertNotIn("N2Connection", project)
+        self.assertNotIn("N2Connection", PROJECT)
         for name in ("N2Connection.h", "N2Connection.mm", "N2ConnectionListener.h", "N2ConnectionListener.mm"):
             self.assertFalse((ROOT / "Nitrogen/Sources" / name).exists())
 

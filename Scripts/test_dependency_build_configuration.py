@@ -11,6 +11,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 DCMTK_SCRIPT = ROOT / "Horos/Scripts/DCMTK/CMake.sh"
 DCMTK_MAKE_SCRIPT = ROOT / "Horos/Scripts/DCMTK/Make.sh"
+GDCM_SCRIPT = ROOT / "Horos/Scripts/GDCM/CMake.sh"
+OPENSSL_SCRIPT = ROOT / "Horos/Scripts/OpenSSL/Config.sh"
 
 
 def submodule_phase():
@@ -38,16 +40,48 @@ class DependencyBuildConfigurationTests(unittest.TestCase):
             self.assertIn("#if defined(HAVE_READDIR_R) && !defined(READDIR_IS_THREADSAFE)", source)
             self.assertIn("::readdir(" if filename == "offilsys.cc" else "readdir(dirPtr)", source)
 
-    def test_xml_warning_suppression_is_dependency_scoped(self):
-        self.assertIn("cxxfs+=( -Wno-nontrivial-memcall )", DCMTK_SCRIPT.read_text())
+    def test_upstream_xml_needs_no_warning_suppression(self):
+        self.assertNotIn("-Wno-nontrivial-memcall", DCMTK_SCRIPT.read_text())
         self.assertNotIn("-Wno-nontrivial-memcall", (ROOT / "Horos.xcodeproj/project.pbxproj").read_text())
         subprocess.run(["git", "-C", str(ROOT / "DCMTK"), "diff", "--exit-code", "HEAD", "--"],
                        check=True, capture_output=True)
 
     def test_shell_syntax_without_running_dependency_configuration(self):
-        subprocess.run(["/bin/bash", "-n", str(DCMTK_SCRIPT)], check=True, capture_output=True)
-        subprocess.run(["/bin/bash", "-n", str(DCMTK_MAKE_SCRIPT)], check=True, capture_output=True)
+        for script in (DCMTK_SCRIPT, DCMTK_MAKE_SCRIPT, GDCM_SCRIPT, OPENSSL_SCRIPT):
+            with self.subTest(script=script):
+                subprocess.run(["/bin/bash", "-n", str(script)], check=True, capture_output=True)
         subprocess.run(["/bin/sh", "-n"], input=submodule_phase(), text=True, check=True, capture_output=True)
+
+    def test_dependencies_reject_local_source_patches_before_reusing_configuration(self):
+        for name, path in (("DCMTK", DCMTK_SCRIPT), ("GDCM", GDCM_SCRIPT), ("OpenSSL", OPENSSL_SCRIPT)):
+            with self.subTest(dependency=name):
+                script = path.read_text()
+                guard = 'if ! git -C "$source_dir" diff --quiet HEAD --; then'
+                self.assertIn(guard, script)
+                self.assertLess(script.index(guard), script.index('mkdir -p "$cmake_dir"'))
+                self.assertIn(f"{name} has local source changes.", script)
+
+    def test_updated_dependency_sources_match_pristine_releases(self):
+        for name, tag in (("GDCM", "v3.2.11"), ("OpenSSL", "openssl-4.1.0")):
+            with self.subTest(dependency=name):
+                checkout = ROOT / name
+                head = subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"])
+                release = subprocess.check_output(["git", "-C", str(checkout), "rev-parse", tag + "^{commit}"])
+                self.assertEqual(head, release)
+                subprocess.run(["git", "-C", str(checkout), "diff", "--exit-code", "HEAD", "--"],
+                               check=True, capture_output=True)
+
+    def test_openssl_uses_current_configuration_options(self):
+        script = OPENSSL_SCRIPT.read_text()
+        self.assertIn("configure_args+=( --debug )", script)
+        self.assertIn('"darwin64-$arch-cc" no-shared no-tests', script)
+        self.assertNotIn("debug-darwin64-", script)
+        self.assertNotIn("no-engine", script)
+
+    def test_dcmtk_cache_tracks_openssl_revision(self):
+        script = DCMTK_SCRIPT.read_text()
+        self.assertIn('openssl_revision="$(git -C "$PROJECT_DIR/OpenSSL" rev-parse HEAD)"', script)
+        self.assertIn(' OpenSSL=$openssl_revision ', script)
 
     def test_app_links_dcmtk_from_products_not_temporary_install(self):
         project = subprocess.check_output([
@@ -137,7 +171,7 @@ printf '%s\\n' "$FIXTURE_STATUS"
             return result, (derived / "Submodules.stamp").exists()
 
     def test_initialized_submodules_are_read_only_and_create_stamp(self):
-        result, stamped = self.run_phase_fixture(" abc123 DCMTK (DCMTK-3.7.0)\n abc456 OpenSSL (openssl-3.6.1)")
+        result, stamped = self.run_phase_fixture(" abc123 DCMTK (DCMTK-3.7.1)\n abc456 OpenSSL (openssl-4.1.0)")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(stamped)
         script = submodule_phase()

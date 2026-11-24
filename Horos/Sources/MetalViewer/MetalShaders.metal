@@ -50,7 +50,7 @@ struct MetalUniforms {
     uint baseVolumeTextureKind;
     float baseVolumeRescaleSlope;
     float baseVolumeRescaleIntercept;
-    uint baseVolumePadding;
+    uint baseSliceTextureIs2D;
     uint roiWindowTarget;
 };
 
@@ -2048,6 +2048,65 @@ static inline float metalViewerSampleStoredVolumeUnsigned(
     return mix(mix(v00, v10, fraction.x), mix(v01, v11, fraction.x), fraction.y);
 }
 
+template<typename T>
+static inline float metalViewerReadStoredSlice(
+    texture2d<T, access::read> storedTexture,
+    uint2 position,
+    constant MetalUniforms &uniforms
+) {
+    return metalViewerRescaleStoredVolumeValue(float(storedTexture.read(position).r), uniforms);
+}
+
+template<typename T>
+static inline float metalViewerSampleStoredSlice(
+    texture2d<T, access::read> storedTexture,
+    float2 texCoord,
+    uint interpolationMode,
+    constant MetalUniforms &uniforms
+) {
+    const uint2 size = uint2(storedTexture.get_width(), storedTexture.get_height());
+    const uint2 maximumPixel = size - 1u;
+    const float2 position = clamp(texCoord * float2(size) - 0.5, float2(0.0), float2(maximumPixel));
+    if (interpolationMode == kMetalViewerInterpolationLanczos) {
+        const float2 sourceFootprint = fwidth(texCoord) * float2(size);
+        if (max(sourceFootprint.x, sourceFootprint.y) <= 1.0) {
+            const int2 basePixel = int2(floor(position));
+            float weightedValue = 0.0;
+            float totalWeight = 0.0;
+            float minimumSample = 3.402823466e+38F;
+            float maximumSample = -3.402823466e+38F;
+            for (int yOffset = -2; yOffset <= 3; ++yOffset) {
+                const int sampleY = basePixel.y + yOffset;
+                const float yWeight = metalViewerLanczosWeight(position.y - float(sampleY));
+                for (int xOffset = -2; xOffset <= 3; ++xOffset) {
+                    const int sampleX = basePixel.x + xOffset;
+                    const float weight = yWeight * metalViewerLanczosWeight(position.x - float(sampleX));
+                    const uint2 pixel = uint2(clamp(int2(sampleX, sampleY), int2(0), int2(maximumPixel)));
+                    const float sampleValue = metalViewerReadStoredSlice(storedTexture, pixel, uniforms);
+                    weightedValue += sampleValue * weight;
+                    totalWeight += weight;
+                    minimumSample = min(minimumSample, sampleValue);
+                    maximumSample = max(maximumSample, sampleValue);
+                }
+            }
+            if (abs(totalWeight) >= 1.0e-5) {
+                return clamp(weightedValue / totalWeight, minimumSample, maximumSample);
+            }
+        }
+    }
+    if (interpolationMode == kMetalViewerInterpolationNearest) {
+        return metalViewerReadStoredSlice(storedTexture, uint2(round(position)), uniforms);
+    }
+    const uint2 base = uint2(floor(position));
+    const uint2 next = min(base + 1u, maximumPixel);
+    const float2 fraction = position - float2(base);
+    const float v00 = metalViewerReadStoredSlice(storedTexture, base, uniforms);
+    const float v10 = metalViewerReadStoredSlice(storedTexture, uint2(next.x, base.y), uniforms);
+    const float v01 = metalViewerReadStoredSlice(storedTexture, uint2(base.x, next.y), uniforms);
+    const float v11 = metalViewerReadStoredSlice(storedTexture, next, uniforms);
+    return mix(mix(v00, v10, fraction.x), mix(v01, v11, fraction.x), fraction.y);
+}
+
 fragment float4 metalViewerFragment(
     RasterizerData in [[stage_in]],
     constant MetalUniforms &uniforms [[buffer(0)]],
@@ -2059,6 +2118,8 @@ fragment float4 metalViewerFragment(
     texture2d<float> overlayOpacityTexture [[texture(6)]],
     texture3d<int, access::read> signedBaseVolumeTexture [[texture(7)]],
     texture3d<uint, access::read> unsignedBaseVolumeTexture [[texture(8)]],
+    texture2d<int, access::read> signedBaseSliceTexture [[texture(9)]],
+    texture2d<uint, access::read> unsignedBaseSliceTexture [[texture(10)]],
     sampler imageSampler [[sampler(0)]]
 ) {
     const float x = in.texCoord.x * max(float(uniforms.fixedVolumeSize.x) - 1.0, 0.0);
@@ -2066,7 +2127,15 @@ fragment float4 metalViewerFragment(
     const float z = uniforms.currentSliceIndex;
     const float3 fixedVoxelCoordinate = float3(x, y, z);
     float basePixelValue = 0.0;
-    if (uniforms.baseVolumeTextureKind == 2u) {
+    if (uniforms.baseSliceTextureIs2D != 0 && uniforms.baseVolumeTextureKind == 2u) {
+        basePixelValue = metalViewerSampleStoredSlice(
+            signedBaseSliceTexture, in.texCoord, uniforms.imageInterpolationMode, uniforms
+        );
+    } else if (uniforms.baseSliceTextureIs2D != 0 && uniforms.baseVolumeTextureKind == 3u) {
+        basePixelValue = metalViewerSampleStoredSlice(
+            unsignedBaseSliceTexture, in.texCoord, uniforms.imageInterpolationMode, uniforms
+        );
+    } else if (uniforms.baseVolumeTextureKind == 2u) {
         basePixelValue = metalViewerSampleStoredVolumeSigned(
             signedBaseVolumeTexture,
             in.texCoord,

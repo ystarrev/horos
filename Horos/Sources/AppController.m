@@ -81,7 +81,6 @@
 #import "Security/Security.h"
 #import "Security/SecRequirement.h"
 #import "Security/SecCode.h"
-#import "PFMoveApplication.h"
 #import "NSArray+N2.h"
 #import "DICOMTLS.h"
 #import "DicomStudy.h"
@@ -2414,10 +2413,6 @@ static BOOL initialized = NO;
     
     [ROI loadDefaultSettings];
     
-#ifdef NDEBUG
-    PFMoveToApplicationsFolderIfNecessary();
-#endif // NDEBUG
-    
     if( [[NSUserDefaults standardUserDefaults] boolForKey: @"SyncPreferencesFromURL"])
         [NSThread detachNewThreadSelector: @selector( addPreferencesFromURL:) toTarget: [HorosGeneralPreferences class] withObject: [NSURL URLWithString: [[NSUserDefaults standardUserDefaults] stringForKey: @"SyncPreferencesURL"]]];
 
@@ -2456,55 +2451,6 @@ static BOOL initialized = NO;
 	
 	[[NSFileManager defaultManager] removeItemAtPath: [path stringByExpandingTildeInPath]  error: nil];
 	[mutableDict writeToFile: [path stringByExpandingTildeInPath]  atomically: YES];
-}
-
-#define kIOPCIDevice                "IOPCIDevice"
-#define kIONameKey                  "IOName"
-#define kDisplayKey                 "display"
-#define kModelKey                   "model"
-#define kIntelGPUPrefix             @"Intel"
-+ (NSArray *)getGPUNames
-{
-    NSMutableArray *GPUs = [NSMutableArray array];
-    
-    // The IOPCIDevice class includes display adapters/GPUs.
-    CFMutableDictionaryRef devices = IOServiceMatching(kIOPCIDevice);
-    io_iterator_t entryIterator;
-    
-    if (IOServiceGetMatchingServices(kIOMainPortDefault, devices, &entryIterator) == kIOReturnSuccess) {
-        io_registry_entry_t device;
-        
-        while ((device = IOIteratorNext(entryIterator))) {
-            CFMutableDictionaryRef serviceDictionary;
-            
-            if (IORegistryEntryCreateCFProperties(device, &serviceDictionary, kCFAllocatorDefault, kNilOptions) != kIOReturnSuccess) {
-                // Couldn't get the properties for this service, so clean up and
-                // continue.
-                IOObjectRelease(device);
-                continue;
-            }
-            
-            const void *ioName = CFDictionaryGetValue(serviceDictionary, @kIONameKey);
-            
-            if (ioName) {
-                // If we have an IOName, and its value is "display", then we've
-                // got a "model" key, whose value is a CFDataRef that we can
-                // convert into a string.
-                if (CFGetTypeID(ioName) == CFStringGetTypeID() && CFStringCompare(ioName, CFSTR(kDisplayKey), kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
-                    const void *model = CFDictionaryGetValue(serviceDictionary, @kModelKey);
-                    
-                    NSString *gpuName = [[NSString alloc] initWithData:(__bridge NSData *)model
-                                                              encoding:NSASCIIStringEncoding];
-                    
-                    [GPUs addObject:gpuName];
-                }
-            }
-            
-            CFRelease(serviceDictionary);
-        }
-    }
-    
-    return GPUs;
 }
 
 - (void) applicationWillFinishLaunching: (NSNotification *) aNotification

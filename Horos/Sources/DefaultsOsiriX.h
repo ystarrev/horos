@@ -59,7 +59,6 @@ enum HotKeyActions {DefaultWWWLHotKeyAction = 0, FullDynamicWWWLHotKeyAction,
 + (NSMutableDictionary*) getDefaults;
 + (NSHost*) currentHost;
 
-+ (mach_vm_size_t) GPUModelVRAMInfo;
 + (long) vramSize;
 
 @end

@@ -44,6 +44,7 @@
 @class QueryArrayController;
 @class QueryFilter;
 @class DicomStudy;
+@class DicomDatabase;
 
 #define MAXINSTANCE 40
 
@@ -67,7 +68,7 @@ enum
 };
 
 /** \brief Window Controller for Q/R */
-@interface QueryController : NSWindowController <NSWindowDelegate, NSOutlineViewDelegate, NSMenuItemValidation>
+@interface QueryController : NSWindowController <NSWindowDelegate, NSOutlineViewDelegate, NSOutlineViewDataSource, NSMenuItemValidation>
 {
     IBOutlet    QueryOutlineView			*outlineView;
 	IBOutlet	NSProgressIndicator			*progressIndicator;
@@ -148,6 +149,14 @@ enum
     NSInteger                               seriesHighlightFilterMask;
     NSMutableSet                            *selectedSeriesUIDs;
     BOOL                                    expandingAllQueryStudies;
+    NSMutableDictionary                     *queryAvailabilityCache, *pendingAvailabilityRequests;
+    NSMutableSet                            *inFlightAvailabilityKeys;
+    NSOperationQueue                        *queryAvailabilityQueue;
+    DicomDatabase                           *queryAvailabilityDatabase;
+    NSUInteger                              queryAvailabilityGeneration, queryAvailabilityRevision;
+    BOOL                                    queryAvailabilityLoading, queryAvailabilityClosed, queryRefreshScheduled;
+    NSDateFormatter                         *queryDateFormatter, *queryTimeFormatter;
+    NSNumberFormatter                       *queryNumberFormatter;
 }
 
 @property (readonly) NSRecursiveLock *autoQueryLock;

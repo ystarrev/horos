@@ -14,6 +14,10 @@ Horos compiles `nifti1_io.c` and `znzlib.c` directly. Upstream's `niftilib/` and
 remain valid. No upstream source, header, licence or whitespace is modified.
 Keep Horos-specific changes in Horos's callers or project settings.
 
+The two C source files use a per-file `-Wno-unused-variable` compiler flag for
+upstream variables used only when zlib is enabled. Other Horos source files
+retain the project's unused-variable warnings.
+
 Only the NIfTI-1/Analyze-compatible API is bundled, not upstream's incompatible
 NIfTI-2 API, command-line tools, examples or build system. This update preserves
 the existing compile definitions and import routing; it does not enable new

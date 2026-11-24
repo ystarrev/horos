@@ -46,7 +46,8 @@ class RetiredBuildResourceTests(unittest.TestCase):
     def test_unpack_script_only_prepares_the_retained_validator(self):
         path = ROOT / "Horos/Scripts/Horos/Unzip.sh"
         script = path.read_text()
-        self.assertEqual(re.findall(r"^unzip -uo (.+)$", script, re.M), ["dciodvfy.zip"])
+        self.assertEqual(re.findall(r"^unzip -oq (.+)$", script, re.M), ["dciodvfy.zip dciodvfy"])
+        self.assertIn("set -eu", script)
         self.assertNotRegex(script, r"PAGES|Ming|rm ")
         self.assertIn('touch "$DERIVED_FILE_DIR/UnzipBinaries.stamp"', script)
         result = subprocess.run(["/bin/sh", "-n", str(path)], capture_output=True, text=True)
@@ -113,7 +114,7 @@ class RetiredBuildResourceTests(unittest.TestCase):
                 with self.subTest(path=str(path.relative_to(ROOT))):
                     self.assertNotRegex(path.read_text(), retired)
         controller = (ROOT / "Horos/Sources/AppController.m").read_text()
-        self.assertIn("#ifdef NDEBUG\n    PFMoveToApplicationsFolderIfNecessary();\n#endif", controller)
+        self.assertNotIn("PFMoveToApplicationsFolderIfNecessary", controller)
 
     def test_active_other_sources_are_retained(self):
         objects = project_objects("Horos.xcodeproj/project.pbxproj")

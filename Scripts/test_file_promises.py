@@ -66,9 +66,17 @@ class FilePromiseTests(unittest.TestCase):
         self.assertNotIn("getLocalDCMPath", WRITE)
 
     def test_export_reuses_existing_dicom_exporter(self):
-        self.assertIn("exportDICOMFileIntOnContextQueue:parameters database:database", WRITE)
-        self.assertIn("[idatabase processFilesAtPaths:", EXPORT)
-        self.assertNotIn("[_database processFilesAtPaths:", EXPORT)
+        context = WRITE.split("N2PerformManagedObjectContextBlockAndWait(database.managedObjectContext, ^{", 1)[1].split("            });", 1)[0]
+        export = "[self exportDICOMFileIntOnContextQueue:parameters database:database]"
+        object_ids = 'parameters[@"dicomFiles2Export"] = [images valueForKey:@"objectID"]'
+        self.assertIn(export, context)
+        self.assertIn(object_ids, context)
+        self.assertLess(context.index(object_ids), context.index(export))
+
+    def test_dicom_export_resolves_objects_using_supplied_database(self):
+        self.assertIn("database:(DicomDatabase *)idatabase", EXPORT)
+        self.assertRegex(EXPORT, r'\[idatabase\s+objectsWithIDs:\s*\[parameters\s+objectForKey:\s*@"dicomFiles2Export"\]\]')
+        self.assertNotRegex(EXPORT, r'\bself\s*\.\s*database\b|\b_database\b|\[self\s+database\]')
 
     def test_success_is_published_only_after_export(self):
         self.assertIn("NSItemReplacementDirectory", WRITE)

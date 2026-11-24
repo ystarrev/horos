@@ -61,7 +61,11 @@ class NIfTIUpstreamTests(unittest.TestCase):
                     with self.subTest(filename=filename):
                         matches = [item for item in build_files if item["fileRef"] == reference]
                         self.assertEqual(len(matches), 1)
-                        self.assertNotIn("COMPILER_FLAGS", matches[0].get("settings", {}))
+                        settings = matches[0].get("settings", {})
+                        if suffix == ".c":
+                            self.assertEqual(settings, {"COMPILER_FLAGS": "-Wno-unused-variable"})
+                        else:
+                            self.assertNotIn("COMPILER_FLAGS", settings)
         self.assertNotIn("nifti2_io.c", str(objects))
 
     def syntax_check(self, args, source=None):

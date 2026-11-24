@@ -38,6 +38,19 @@
 
 #import <AppKit/AppKit.h>
 
+@interface HorosComparativeHistoryCellView : NSTableCellView
+{
+    NSTextField *_dateField, *_modalityField, *_imageCountField;
+    CGFloat _lineHeight, _lineSpacing, _dateWidth, _modalityWidth, _imageCountWidth;
+    BOOL _horizontalHistory, _unnamed;
+}
+@property (nonatomic, readonly) NSTextField *dateField, *modalityField, *imageCountField;
+- (void)configureWithStudyName:(NSString *)name modality:(NSString *)modality dateText:(NSString *)dateText
+               imageCountText:(NSString *)imageCountText font:(NSFont *)font
+            horizontalHistory:(BOOL)horizontalHistory lineSpacing:(CGFloat)lineSpacing;
+@end
+
+// Kept for legacy callers; the browser history table uses HorosComparativeHistoryCellView.
 @interface ComparativeCell : NSButtonCell
 {
     NSString *_rightTextFirstLine, *_rightTextSecondLine, *_leftTextSecondLine, *_leftTextFirstLine;

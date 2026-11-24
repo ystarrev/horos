@@ -40,6 +40,152 @@
 #import "N2Operators.h"
 #import "N2Debug.h"
 #import "BrowserController.h"
+#include <math.h>
+
+static void HorosHistoryLayoutPair(NSTextField *left, NSTextField *right, NSRect bounds,
+                                  CGFloat y, CGFloat height, CGFloat rightWidth)
+{
+    CGFloat width = MAX(0, NSWidth(bounds) - 4);
+    rightWidth = MIN(rightWidth, width);
+    right.frame = NSMakeRect(NSMinX(bounds) + 2 + width - rightWidth, y, rightWidth, height);
+    left.frame = NSMakeRect(NSMinX(bounds) + 2, y, MAX(0, width - rightWidth - (rightWidth ? 2 : 0)), height);
+}
+
+@implementation HorosComparativeHistoryCellView
+@synthesize dateField = _dateField, modalityField = _modalityField, imageCountField = _imageCountField;
+
+- (instancetype)initWithFrame:(NSRect)frame
+{
+    if ((self = [super initWithFrame:frame]))
+    {
+        self.clipsToBounds = YES;
+        self.wantsLayer = YES;
+        self.canDrawSubviewsIntoLayer = NO;
+        NSTextField *name = [[[NSTextField alloc] initWithFrame:NSZeroRect] autorelease];
+        _dateField = [[[NSTextField alloc] initWithFrame:NSZeroRect] autorelease];
+        _modalityField = [[[NSTextField alloc] initWithFrame:NSZeroRect] autorelease];
+        _imageCountField = [[[NSTextField alloc] initWithFrame:NSZeroRect] autorelease];
+        for (NSTextField *field in @[name, _dateField, _modalityField, _imageCountField])
+        {
+            field.editable = NO;
+            field.selectable = NO;
+            field.bordered = NO;
+            field.drawsBackground = NO;
+            field.usesSingleLineMode = YES;
+            field.lineBreakMode = NSLineBreakByTruncatingTail;
+            field.alignment = NSTextAlignmentLeft;
+            [self addSubview:field];
+        }
+        self.textField = name;
+    }
+    return self;
+}
+
+- (void)updateSelectionColors
+{
+    if (!self.textField) return;
+    NSView *row = self.superview;
+    while (row && ![row isKindOfClass:NSTableRowView.class]) row = row.superview;
+    BOOL selected = [(NSTableRowView *)row isSelected];
+    NSColor *color = NSColor.labelColor;
+    if (selected)
+        color = self.backgroundStyle == NSBackgroundStyleEmphasized ? NSColor.alternateSelectedControlTextColor : NSColor.unemphasizedSelectedTextColor;
+    for (NSTextField *field in @[self.textField, _dateField, _modalityField, _imageCountField]) field.textColor = color;
+    if (_unnamed && !selected) self.textField.textColor = NSColor.secondaryLabelColor;
+}
+
+- (void)configureWithStudyName:(NSString *)name modality:(NSString *)modality dateText:(NSString *)dateText
+               imageCountText:(NSString *)imageCountText font:(NSFont *)font
+            horizontalHistory:(BOOL)horizontalHistory lineSpacing:(CGFloat)lineSpacing
+{
+    font = font ?: [NSFont systemFontOfSize:11];
+    _unnamed = name.length == 0;
+    self.textField.stringValue = _unnamed ? NSLocalizedString(@"Unnamed", nil) : name;
+    _dateField.stringValue = dateText ?: @"";
+    _modalityField.stringValue = modality ?: @"";
+    _imageCountField.stringValue = imageCountText ?: @"";
+    for (NSTextField *field in @[self.textField, _dateField, _modalityField, _imageCountField]) field.font = font;
+    _horizontalHistory = horizontalHistory;
+    _lineSpacing = lineSpacing;
+    _modalityField.alignment = horizontalHistory ? NSTextAlignmentLeft : NSTextAlignmentRight;
+    _imageCountField.alignment = horizontalHistory ? NSTextAlignmentLeft : NSTextAlignmentRight;
+    // Measure on configuration, not on every layout or paint.
+    NSDictionary *attributes = @{NSFontAttributeName: font};
+    _lineHeight = ceil(font.ascender - font.descender + font.leading) + 2;
+    _dateWidth = ceil([_dateField.stringValue sizeWithAttributes:attributes].width) + 2;
+    _modalityWidth = _modalityField.stringValue.length ? ceil([_modalityField.stringValue sizeWithAttributes:attributes].width) + 2 : 0;
+    _imageCountWidth = _imageCountField.stringValue.length ? ceil([_imageCountField.stringValue sizeWithAttributes:attributes].width) + 2 : 0;
+    [self updateSelectionColors];
+    self.needsLayout = YES;
+}
+
+- (void)setBackgroundStyle:(NSBackgroundStyle)style
+{
+    [super setBackgroundStyle:style];
+    [self updateSelectionColors];
+}
+
+- (void)viewDidMoveToSuperview
+{
+    [super viewDidMoveToSuperview];
+    [self updateSelectionColors];
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    [self updateSelectionColors];
+}
+
+- (BOOL)isFlipped
+{
+    return YES;
+}
+
+- (void)layout
+{
+    [super layout];
+    NSRect bounds = self.bounds;
+    CGFloat height = MIN(_lineHeight, NSHeight(bounds));
+    if (_horizontalHistory)
+    {
+        NSArray<NSTextField *> *fields = @[_dateField, self.textField, _imageCountField, _modalityField];
+        CGFloat widths[] = {MAX(80, _dateWidth + 2), 330, MAX(110, _imageCountWidth + 2), CGFLOAT_MAX};
+        CGFloat x = NSMinX(bounds) + 2, remaining = MAX(0, NSWidth(bounds) - 4);
+        CGFloat y = NSMinY(bounds) + (NSHeight(bounds) - height) / 2;
+        for (NSUInteger index = 0; index < fields.count; index++)
+        {
+            CGFloat width = MIN(widths[index], remaining);
+            [fields[index] setFrame:NSMakeRect(x, y, width, height)];
+            x += width;
+            remaining -= width;
+        }
+    }
+    else
+    {
+        height = MIN(height, MAX(0, NSHeight(bounds) - _lineSpacing));
+        CGFloat firstY = NSMinY(bounds);
+        CGFloat secondY = firstY + _lineSpacing;
+        HorosHistoryLayoutPair(self.textField, _modalityField, bounds, firstY, height, _modalityWidth);
+        HorosHistoryLayoutPair(_dateField, _imageCountField, bounds, secondY, height, _imageCountWidth);
+    }
+}
+
+- (void)resizeSubviewsWithOldSize:(NSSize)size
+{
+    [super resizeSubviewsWithOldSize:size];
+    self.needsLayout = YES;
+}
+
+- (NSView *)hitTest:(NSPoint)point
+{
+    NSView *hit = [super hitTest:point];
+    if (!hit) return nil;
+    NSView *table = self.superview;
+    while (table && ![table isKindOfClass:NSTableView.class]) table = table.superview;
+    return table ?: hit;
+}
+@end
 
 @implementation ComparativeCell
 

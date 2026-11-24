@@ -38,11 +38,30 @@
 
 
 #import <Cocoa/Cocoa.h>
+
+@interface HorosDatabaseOutlineCellView : NSTableCellView
+{
+    NSPopUpButton *_statusPopup;
+    NSButton *_lockButton;
+    NSColor *_normalTextColor;
+    BOOL _relatedPatient;
+}
+@property (nonatomic, readonly) NSPopUpButton *statusPopup;
+@property (nonatomic, readonly) NSButton *lockButton;
+@property (nonatomic, retain) NSColor *normalTextColor;
+@property (nonatomic) BOOL relatedPatient;
+- (instancetype)initWithFrame:(NSRect)frame columnIdentifier:(NSString *)identifier;
+@end
+
 /** \brief OutlineView for BrowserController */
 @interface MyOutlineView : NSOutlineView
 {
+    NSDictionary<NSNumber *, NSDictionary *> *_rowDragPreviewSnapshots;
+    NSInteger _rowDragPreviewSequenceNumber;
 }
 
+- (void)freezeRowDragPreviewsForSession:(NSDraggingSession *)session;
+- (void)clearRowDragPreviewsForSession:(NSDraggingSession *)session;
 - (void)removeAllColumns __deprecated; // hideAllColumns
 - (void)hideAllColumns;
 - (NSTableColumn *)initialColumnWithIdentifier:(id)identifier;

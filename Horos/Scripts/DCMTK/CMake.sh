@@ -18,7 +18,9 @@ path="$( cd "$(dirname "${BASH_SOURCE[0]}")" && pwd )/$(basename "${BASH_SOURCE[
 cd "$TARGET_NAME"; pwd
 
 env=$(env|sort|grep -v 'LLBUILD_BUILD_ID=\|LLBUILD_LANE_ID=\|LLBUILD_TASK_ID=\|Apple_PubSub_Socket_Render=\|DISPLAY=\|SHLVL=\|SSH_AUTH_SOCK=\|SECURITYSESSIONID=')
-hash="$(git describe --always --tags --dirty) $(md5 -q "$path")-$(md5 -qs "$env")"
+# OpenSSL major upgrades require fresh DCMTK feature detection and TLS objects.
+openssl_revision="$(git -C "$PROJECT_DIR/OpenSSL" rev-parse HEAD)"
+hash="$(git describe --always --tags --dirty) OpenSSL=$openssl_revision $(md5 -q "$path")-$(md5 -qs "$env")"
 
 mkdir -p "$cmake_dir"; cd "$cmake_dir"
 if [ -e "$cmake_dir/Makefile" -a -f "$cmake_dir/.buildhash" ] && [ "$(cat "$cmake_dir/.buildhash")" == "$hash" ]; then
@@ -58,13 +60,12 @@ cxxfs=( $OTHER_CPLUSPLUSFLAGS )
 # submodule without carrying local patches to third-party code.
 cfs+=( -Wno-comma )
 
-# Keep the upstream XML implementation unmodified; scope its raw-move diagnostic
-# suppression to this dependency rather than weakening Horos' warning policy.
-cxxfs+=( -Wno-nontrivial-memcall )
-
 args+=(-Wno-dev)
 args+=(-DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET")
 args+=(-DCMAKE_OSX_ARCHITECTURES="$archs")
+# Match Horos and its bridge, and make the DCMTK STL ABI choice explicit.
+args+=(-DCMAKE_CXX_STANDARD=17)
+args+=(-DDCMTK_ENABLE_STL=ON)
 args+=(-DDCMTK_ENABLE_MANPAGES=OFF)
 # macOS deprecates readdir_r. Select DCMTK's existing readdir implementation.
 args+=(-DHAVE_READDIR_R:BOOL=OFF)

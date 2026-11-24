@@ -346,6 +346,10 @@ private final class MetalPreviewRenderer: NSObject, MTKViewDelegate {
 
     private func texture(width: Int, height: Int, pixelFormat: MTLPixelFormat, kind: MetalSeriesTextureKind) -> MTLTexture? {
         precondition(Thread.isMainThread)
+        guard MetalTextureLimits.supports2DTexture(width: width, height: height) else {
+            NSLog("Metal Preview: invalid or unsupported image size %ldx%ld", width, height)
+            return nil
+        }
         imageTexturePool.removeAll { $0.width != width || $0.height != height || $0.pixelFormat != pixelFormat }
         let texture: MTLTexture
         // CPU uploads must not overwrite a texture sampled by an outstanding frame.

@@ -450,7 +450,7 @@ private struct MetalUniforms {
     var baseVolumeTextureKind: UInt32
     var baseVolumeRescaleSlope: Float
     var baseVolumeRescaleIntercept: Float
-    var baseVolumePadding: UInt32
+    var baseSliceTextureIs2D: UInt32
     var roiWindowTarget: UInt32 = 0
 }
 
@@ -1005,7 +1005,7 @@ final class MetalViewerRenderFrame {
         vertexArguments = try device.makeArgumentTable(descriptor: vertexDescriptor)
         let fragmentDescriptor = MTL4ArgumentTableDescriptor()
         fragmentDescriptor.maxBufferBindCount = 2
-        fragmentDescriptor.maxTextureBindCount = 9
+        fragmentDescriptor.maxTextureBindCount = 11
         fragmentDescriptor.maxSamplerStateBindCount = 2
         fragmentDescriptor.initializeBindings = true
         fragmentArguments = try device.makeArgumentTable(descriptor: fragmentDescriptor)
@@ -1025,9 +1025,11 @@ final class MetalViewerRenderFrame {
         }
     }
 
-    func setTextures(_ textures: [MTLTexture?], sampler: MTLSamplerState, maskSampler: MTLSamplerState? = nil) {
+    func setTextures(_ textures: [MTLTexture?], sampler: MTLSamplerState, maskSampler: MTLSamplerState? = nil,
+                     signedSlice: MTLTexture? = nil, unsignedSlice: MTLTexture? = nil) {
         precondition(textures.count == 9)
-        for (index, texture) in textures.enumerated() {
+        // Clear both slice bindings on every draw, including volume-only passes.
+        for (index, texture) in (textures + [signedSlice, unsignedSlice]).enumerated() {
             if let texture { retainResource(texture) }
             fragmentArguments.setTexture(texture?.gpuResourceID ?? MTLResourceID(), index: index)
         }
@@ -1854,9 +1856,12 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         }
         let displayVolumeEntry = stackDisplayVolumeEntry()
         let displayVolumeKind = displayVolumeEntry?.textureKind ?? .rescaledFloat
+        let displayUses2DTexture = displayVolumeTexture.textureType == .type2D
         let floatDisplayVolumeTexture = displayVolumeKind == .rescaledFloat ? displayVolumeTexture : nil
-        let signedDisplayVolumeTexture = displayVolumeKind == .storedInt16Signed ? displayVolumeTexture : nil
-        let unsignedDisplayVolumeTexture = displayVolumeKind == .storedInt16Unsigned ? displayVolumeTexture : nil
+        let signedDisplayTexture = displayVolumeKind == .storedInt16Signed ? displayVolumeTexture : nil
+        let unsignedDisplayTexture = displayVolumeKind == .storedInt16Unsigned ? displayVolumeTexture : nil
+        let signedDisplayVolumeTexture = displayUses2DTexture ? nil : signedDisplayTexture
+        let unsignedDisplayVolumeTexture = displayUses2DTexture ? nil : unsignedDisplayTexture
 
         let sourceWidth = max(Int(currentPix.widthWithoutLoading()), 1)
         let sourceHeight = max(Int(currentPix.heightWithoutLoading()), 1)
@@ -1921,7 +1926,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
             baseVolumeTextureKind: displayVolumeKind.rawValue,
             baseVolumeRescaleSlope: displayVolumeEntry?.rescaleSlope ?? 1,
             baseVolumeRescaleIntercept: displayVolumeEntry?.rescaleIntercept ?? 0,
-            baseVolumePadding: 0
+            baseSliceTextureIs2D: displayUses2DTexture ? 1 : 0
         )
 
         frame.retainResource(outputTexture)
@@ -1938,7 +1943,9 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         frame.setVertexBuffer(vertexBuffer)
         frame.setTextures([nil, overlayVolumeTexture, floatDisplayVolumeTexture,
                            baseCLUTTexture, baseOpacityTexture, overlayCLUTTexture, overlayOpacityTexture,
-                           signedDisplayVolumeTexture, unsignedDisplayVolumeTexture], sampler: samplerState)
+                           signedDisplayVolumeTexture, unsignedDisplayVolumeTexture], sampler: samplerState,
+                          signedSlice: displayUses2DTexture ? signedDisplayTexture : nil,
+                          unsignedSlice: displayUses2DTexture ? unsignedDisplayTexture : nil)
         guard frame.setUniforms(&uniforms) else {
             encoder.endEncoding()
             renderCommandBuffer.endCommandBuffer()
@@ -4000,7 +4007,8 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         }
 
         stateDidChange?(stateDescription)
-        if prepared == nil, displayMode == .stack2D, currentSlicePixels == nil {
+        if prepared == nil, displayMode == .stack2D,
+           currentSlicePixels == nil || stackDisplayVolumeTexture() == nil {
             requestScrollSlice(at: index, reloadCurrent: true)
         }
     }
@@ -4011,8 +4019,13 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         index: Int,
         device: MTLDevice
     ) -> MetalSeriesTextureCache.Entry? {
+        guard MetalTextureLimits.supports2DTexture(width: storedPixels.width, height: storedPixels.height),
+              storedPixels.data.count >= storedPixels.byteCount else {
+            NSLog("Metal Viewer: invalid or unsupported planar image size %ldx%ld", storedPixels.width, storedPixels.height)
+            return nil
+        }
         let descriptor = MTLTextureDescriptor()
-        descriptor.textureType = .type3D
+        descriptor.textureType = .type2D
         descriptor.pixelFormat = storedPixels.pixelFormat
         descriptor.width = storedPixels.width
         descriptor.height = storedPixels.height
@@ -4021,8 +4034,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         descriptor.storageMode = .shared
         descriptor.usage = [.shaderRead]
 
-        guard let texture = device.makeTexture(descriptor: descriptor),
-              storedPixels.data.count >= storedPixels.byteCount else {
+        guard let texture = device.makeTexture(descriptor: descriptor) else {
             return nil
         }
 
@@ -4030,19 +4042,10 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         storedPixels.data.withUnsafeBytes { buffer in
             guard let baseAddress = buffer.baseAddress else { return }
             texture.replace(
-                region: MTLRegionMake3D(
-                    0,
-                    0,
-                    0,
-                    storedPixels.width,
-                    storedPixels.height,
-                    1
-                ),
+                region: MTLRegionMake2D(0, 0, storedPixels.width, storedPixels.height),
                 mipmapLevel: 0,
-                slice: 0,
                 withBytes: baseAddress,
-                bytesPerRow: storedPixels.bytesPerRow,
-                bytesPerImage: storedPixels.byteCount
+                bytesPerRow: storedPixels.bytesPerRow
             )
             uploaded = true
         }
@@ -8642,9 +8645,12 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         }
         let displayVolumeEntry = stackDisplayVolumeEntry()
         let displayVolumeKind = displayVolumeEntry?.textureKind ?? .rescaledFloat
+        let displayUses2DTexture = displayVolumeTexture.textureType == .type2D
         let floatDisplayVolumeTexture = displayVolumeKind == .rescaledFloat ? displayVolumeTexture : nil
-        let signedDisplayVolumeTexture = displayVolumeKind == .storedInt16Signed ? displayVolumeTexture : nil
-        let unsignedDisplayVolumeTexture = displayVolumeKind == .storedInt16Unsigned ? displayVolumeTexture : nil
+        let signedDisplayTexture = displayVolumeKind == .storedInt16Signed ? displayVolumeTexture : nil
+        let unsignedDisplayTexture = displayVolumeKind == .storedInt16Unsigned ? displayVolumeTexture : nil
+        let signedDisplayVolumeTexture = displayUses2DTexture ? nil : signedDisplayTexture
+        let unsignedDisplayVolumeTexture = displayUses2DTexture ? nil : unsignedDisplayTexture
         let drawableWaitStarted = pendingRetrievalPresentation == nil ? nil : CACurrentMediaTime()
         guard let renderPassDescriptor = view.currentMTL4RenderPassDescriptor,
               let drawable = view.currentDrawable else {
@@ -8697,7 +8703,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
             baseVolumeTextureKind: displayVolumeKind.rawValue,
             baseVolumeRescaleSlope: displayVolumeEntry?.rescaleSlope ?? 1,
             baseVolumeRescaleIntercept: displayVolumeEntry?.rescaleIntercept ?? 0,
-            baseVolumePadding: 0
+            baseSliceTextureIs2D: displayUses2DTexture ? 1 : 0
         )
 
         guard let encoder = makeDisplayEncoder(descriptor: renderPassDescriptor, drawable: drawable, frame: frame, view: view) else {
@@ -8709,7 +8715,9 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         frame.setVertexBuffer(vertexBuffer)
         frame.setTextures([nil, overlayVolumeTexture, floatDisplayVolumeTexture,
                            baseCLUTTexture, baseOpacityTexture, overlayCLUTTexture, overlayOpacityTexture,
-                           signedDisplayVolumeTexture, unsignedDisplayVolumeTexture], sampler: samplerState)
+                           signedDisplayVolumeTexture, unsignedDisplayVolumeTexture], sampler: samplerState,
+                          signedSlice: displayUses2DTexture ? signedDisplayTexture : nil,
+                          unsignedSlice: displayUses2DTexture ? unsignedDisplayTexture : nil)
         if frame.setUniforms(&uniforms) {
             encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4)
         }
@@ -8722,7 +8730,9 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
             frame.setVertexBuffer(vertexBuffer)
             frame.setTextures([nil, overlayVolumeTexture, floatDisplayVolumeTexture,
                                baseCLUTTexture, baseOpacityTexture, overlayCLUTTexture, overlayOpacityTexture,
-                               signedDisplayVolumeTexture, unsignedDisplayVolumeTexture], sampler: samplerState)
+                               signedDisplayVolumeTexture, unsignedDisplayVolumeTexture], sampler: samplerState,
+                              signedSlice: displayUses2DTexture ? signedDisplayTexture : nil,
+                              unsignedSlice: displayUses2DTexture ? unsignedDisplayTexture : nil)
             if frame.setUniforms(&rawUniforms) {
                 encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4)
             }

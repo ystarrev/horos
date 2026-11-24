@@ -73,8 +73,6 @@
 -(NSString*)toolTip;
 
 -(void)willDisplayCell:(PrettyCell*)cell;
--(NSImage*)sidebarImage;
--(BOOL)usesBoldSidebarFont;
 
 @end
 

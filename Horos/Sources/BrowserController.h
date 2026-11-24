@@ -123,17 +123,6 @@ extern NSString * const O2PasteboardTypeDatabaseObjectXIDs;
     NSArray							*outlineViewArray, *originalOutlineViewArray;
     NSSet                           *_originalOutlineStudies;
     NSCache                         *_databaseAgeDisplayCache;
-    NSCache                         *_databaseOutlineDerivedCache;
-    NSMutableSet                    *_databaseOutlinePendingIDs, *_databaseOutlineInFlightIDs;
-    NSOperationQueue                *_databaseOutlineCacheQueue;
-    DicomDatabase                   *_databaseOutlineCacheDatabase;
-    NSManagedObjectContext          *_databaseOutlineCacheContext;
-    NSUInteger                      _databaseOutlineCacheGeneration, _databaseOutlineCacheRevision;
-    NSTimeInterval                  _databaseOutlineCacheModification;
-    BOOL                            _databaseOutlineCacheLoading, _databaseOutlineRefreshDeferred;
-    id                              _databaseOutlineEditingItem;
-    NSTextField                     *_databaseOutlineEditingField;
-    NSString                        *_databaseOutlineEditingColumn, *_databaseOutlineEditingValue;
     NSArray							*matrixViewArray;
     
     NSString						*_searchString;
@@ -144,11 +133,6 @@ extern NSString * const O2PasteboardTypeDatabaseObjectXIDs;
     BOOL                            _restoringDatabaseOutlineViewState;
     IBOutlet BrowserMatrix			*oMatrix;
     IBOutlet NSTableView			*albumTable;
-    id                              _albumSidebarDelegate;
-    NSMutableDictionary             *_albumSidebarCounts;
-    DicomDatabase                   *_albumSidebarCountDatabase;
-    NSManagedObjectContext          *_albumSidebarCountContext;
-    BOOL                            _albumSidebarCountRefreshScheduled;
     
     IBOutlet NSBox					*bonjourSourcesBox;
     
@@ -264,7 +248,6 @@ extern NSString * const O2PasteboardTypeDatabaseObjectXIDs;
     NSMutableArray *comparativeStudySearchArray; //The queue of patient history to be searched
     NSArray *comparativeStudies; //Studies for the NSTableView
     IBOutlet NSTableView *comparativeTable;
-    id _comparativeHistoryDelegate;
     BOOL dontSelectStudyFromComparativeStudies;
     NSTimeInterval lastRefreshComparativeStudies; //Refresh the studies after X minutes
     

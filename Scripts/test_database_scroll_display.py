@@ -1,5 +1,6 @@
 """Non-build checks for the database outline's scrolling hot path."""
 from pathlib import Path
+import subprocess
 import unittest
 
 
@@ -8,14 +9,13 @@ SOURCE = (ROOT / "Horos/Sources/BrowserController.m").read_text()
 
 
 def method(signature):
-    start = SOURCE.index(signature, SOURCE.index("@implementation BrowserController\n"))
+    start = SOURCE.index(signature)
     end = SOURCE.index("\n}", start) + 2
     return SOURCE[start:end]
 
 
 VALUES = method("- (id)intOutlineView:")
-CELLS = method("- (void)configureDatabaseOutlineCell:")
-SNAPSHOTS = SOURCE.split("static NSDictionary *HorosDatabaseOutlineSnapshots", 1)[1].split("@interface BrowserController", 1)[0]
+CELLS = method("- (void)outlineView: (NSOutlineView *)outlineView willDisplayCell:")
 
 
 class DatabaseScrollDisplayTests(unittest.TestCase):
@@ -24,21 +24,19 @@ class DatabaseScrollDisplayTests(unittest.TestCase):
         self.assertNotIn("setValue:", CELLS)
         self.assertNotIn("[study reportImage]", VALUES)
         self.assertNotIn("[study reportSRSeries]", VALUES)
-        self.assertIn("NSOrderedDescending", SNAPSHOTS)
-        self.assertIn("series.id.intValue != 5003", SNAPSHOTS)
-        self.assertIn('isStructuredReport:series.seriesSOPClassUID', SNAPSHOTS)
-        self.assertNotIn("for (DicomImage", VALUES)
+        self.assertIn("NSOrderedDescending", VALUES)
+        self.assertIn("series.id.intValue != 5003", VALUES)
+        self.assertIn('isStructuredReport:series.seriesSOPClassUID', VALUES)
 
     def test_membership_set_tracks_each_result_refresh(self):
         self.assertIn("_originalOutlineStudies = originalOutlineViewArray ?", SOURCE)
         self.assertIn("[[NSSet alloc] initWithArray:originalOutlineViewArray]", SOURCE)
         self.assertNotIn("[originalOutlineViewArray containsObject:", CELLS)
-        self.assertIn("[_originalOutlineStudies containsObject:item]", CELLS)
+        self.assertIn("[_originalOutlineStudies containsObject: item]", CELLS)
 
     def test_series_count_does_not_sort_relationships(self):
         count = VALUES[VALUES.index('isEqualToString:@"noSeries"]') :]
-        self.assertIn("displaySeriesWithSOPClassUID:", SNAPSHOTS)
-        self.assertIn("cachedDatabaseOutlineStudyValues:item", count)
+        self.assertIn("displaySeriesWithSOPClassUID:", count)
         self.assertNotIn("sortedArray", count)
         self.assertEqual(count.count('valueForKey:@"imageSeries"'), 1)
 
@@ -62,11 +60,56 @@ class DatabaseScrollDisplayTests(unittest.TestCase):
         self.assertIn("self.wantsLayer = YES", outline)
         self.assertNotIn("scrollWheel:", outline)
 
-    def test_display_values_use_cached_relationship_derivatives(self):
-        self.assertIn('cachedDatabaseOutlineStudyValues:study][@"reportURL"]', VALUES)
-        self.assertIn('cachedDatabaseOutlineStudyValues:item][@"noSeries"]', VALUES)
-        self.assertIn('cachedDatabaseOutlineStudyValues:item][@"albumsNames"]', VALUES)
-        self.assertNotIn("executeFetchRequest:", VALUES)
+    def test_changed_callbacks_typecheck(self):
+        # Check the actual callback bodies against AppKit; no app build or link.
+        declarations = r'''
+#import <Cocoa/Cocoa.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#define DISTANTSTUDYFONT @"Helvetica"
+#define N2LogExceptionWithStackTrace(e) ((void)0)
+@interface NSObject (TestModel)
+- (BOOL)isDistant;
+- (BOOL)isLocal;
+- (id)displayValueForColumnIdentifier:(id)identifier;
+@end
+@interface DicomImage : NSObject
+@end
+@interface DicomSeries : NSObject
+@property(retain) NSNumber *id;
+@property(retain) NSString *name;
+@property(retain) NSString *seriesSOPClassUID;
+@property(retain) NSSet *images;
+@end
+@interface DicomStudy : NSObject
+@property(retain) NSSet *series;
++ (BOOL)displaySeriesWithSOPClassUID:(NSString *)uid andSeriesDescription:(NSString *)name;
+@end
+@interface DCMAbstractSyntaxUID : NSObject
++ (BOOL)isStructuredReport:(NSString *)uid;
+@end
+@interface ImageAndTextCell : NSTextFieldCell
+- (void)setImage:(NSImage *)image;
+- (void)setLastImage:(NSImage *)image;
+@end
+@interface ScrollTestController : NSWindowController {
+    NSArray *originalOutlineViewArray;
+    NSSet *_originalOutlineStudies;
+    NSCache *_databaseAgeDisplayCache;
+    id _database, previousItem;
+}
+- (BOOL)isSurgicalProcedureItem:(id)item;
+- (CGFloat)fontSize:(NSString *)key;
+- (BOOL)study:(id)study matchesSamePatientAsStudy:(id)other;
+@end
+@implementation ScrollTestController
+'''
+        result = subprocess.run(
+            ["xcrun", "clang", "-x", "objective-c", "-fsyntax-only", "-fblocks",
+             "-Wno-incomplete-implementation", "-"],
+            input=declarations + VALUES + "\n" + CELLS + "\n@end\n",
+            text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

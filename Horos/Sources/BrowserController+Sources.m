@@ -231,9 +231,6 @@ static NSString* HorosPeerUIDFromDictionary(NSDictionary *dictionary)
 
     BOOL dontListenToSourcesChanges;
     BOOL _invalidated;
-    NSMapTable *_sidebarPresentations;
-    NSArray *_observedSidebarSources;
-    BOOL _observesSidebarArrangement;
 }
 
 -(id)initWithBrowser:(BrowserController*)browser;
@@ -249,10 +246,6 @@ static NSString* HorosPeerUIDFromDictionary(NSDictionary *dictionary)
 -(NSString*)_bonjourServiceTypeForBrowser:(HorosBonjourBrowser*)browser;
 -(void)_verifyBonjourSources;
 -(void)_verifyBonjourSource:(DataNodeIdentifier*)source;
--(void)invalidateSidebarPresentations;
--(void)refreshSidebarViews;
--(void)synchronizeSidebarObservers;
--(void)configureSidebarCell:(HorosSidebarCellView*)cell source:(DataNodeIdentifier*)source;
 
 @end
 
@@ -288,13 +281,15 @@ static NSString* HorosPeerUIDFromDictionary(NSDictionary *dictionary)
     [sourcesMenu setDelegate:(BrowserSourcesHelper*)_sourcesHelper];
     [_sourcesTableView setMenu:sourcesMenu];
 
+    PrettyCell* cell = [[[PrettyCell alloc] init] autorelease];
+    [[_sourcesTableView tableColumnWithIdentifier:@"Source"] setDataCell:cell];
+
     [_sourcesTableView registerForDraggedTypes:BrowserController.DatabaseObjectXIDsPasteboardTypes];
 
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(horosDirectSessionConnected:) name:@"HorosDirectSessionDidConnect" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(horosDirectSessionDisconnected:) name:@"HorosDirectSessionDidDisconnect" object:nil];
     [self reconcileHorosDirectSources];
 
-    [_sourcesTableView reloadData];
     [self selectCurrentDatabaseSource];
 }
 
@@ -622,7 +617,7 @@ static NSString* HorosPeerUIDFromDictionary(NSDictionary *dictionary)
 -(void)redrawSources
 {
     if( [NSThread isMainThread])
-        [(BrowserSourcesHelper*)_sourcesHelper invalidateSidebarPresentations];
+        [_sourcesTableView setNeedsDisplay:YES];
     else
         [self performSelectorOnMainThread: @selector( redrawSources) withObject: nil waitUntilDone: NO];
 }
@@ -642,14 +637,12 @@ static void* const RemoteBrowserSourcesContext = @"RemoteBrowserSourcesContext";
 static void* const DicomBrowserSourcesContext = @"DicomBrowserSourcesContext";
 static void* const SearchBonjourNodesContext = @"SearchBonjourNodesContext";
 static void* const SearchDicomNodesContext = @"SearchDicomNodesContext";
-static void* const SidebarPresentationContext = @"SidebarPresentationContext";
 
 -(id)initWithBrowser:(BrowserController*)browser
 {
     if ((self = [super init]))
     {
         _browser = browser;
-        _sidebarPresentations = [[NSMapTable alloc] initWithKeyOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory capacity:16];
         [[NSUserDefaultsController sharedUserDefaultsController] addObserver:self forValuesKey:@"localDatabasePaths" options:NSKeyValueObservingOptionInitial context:LocalBrowserSourcesContext];
         [[NSUserDefaultsController sharedUserDefaultsController] addObserver:self forValuesKey:@"OSIRIXSERVERS" options:NSKeyValueObservingOptionInitial context:RemoteBrowserSourcesContext];
         [[NSUserDefaultsController sharedUserDefaultsController] addObserver:self forValuesKey:@"SERVERS" options:NSKeyValueObservingOptionInitial context:DicomBrowserSourcesContext];
@@ -672,8 +665,6 @@ static void* const SidebarPresentationContext = @"SidebarPresentationContext";
         [[NSUserDefaultsController sharedUserDefaultsController] addObserver:self forValuesKey:@"DoNotSearchForBonjourServices" options:NSKeyValueObservingOptionInitial context:SearchBonjourNodesContext];
         NSLog(@"Horos NSBonjourServices: %@", [[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSBonjourServices"]);
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_applicationDidBecomeActive:) name:NSApplicationDidBecomeActiveNotification object:NSApp];
-        [[[NSWorkspace sharedWorkspace] notificationCenter] addObserver:self selector:@selector(sidebarVolumesDidChange:) name:NSWorkspaceDidMountNotification object:nil];
-        [[[NSWorkspace sharedWorkspace] notificationCenter] addObserver:self selector:@selector(sidebarVolumesDidChange:) name:NSWorkspaceDidUnmountNotification object:nil];
         [self _scheduleBonjourBrowserStart];
     }
 
@@ -683,8 +674,6 @@ static void* const SidebarPresentationContext = @"SidebarPresentationContext";
 -(void)setSourcesTableView:(NSTableView*)tableView
 {
     _sourcesTableView = tableView;
-    _observesSidebarArrangement = YES;
-    [_browser.sources addObserver:self forKeyPath:@"arrangedObjects" options:NSKeyValueObservingOptionInitial context:SidebarPresentationContext];
 }
 
 -(void)dealloc
@@ -695,8 +684,6 @@ static void* const SidebarPresentationContext = @"SidebarPresentationContext";
     [_bonjourHeartbeatQueue release];
     [_bonjourHeartbeatFailureCounts release];
     [_bonjourHeartbeatInFlight release];
-    [_sidebarPresentations release];
-    [_observedSidebarSources release];
 
     _browser = nil;
     [super dealloc];
@@ -708,22 +695,10 @@ static void* const SidebarPresentationContext = @"SidebarPresentationContext";
         return;
 
     _invalidated = YES;
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refreshSidebarViews) object:nil];
-    if (_observesSidebarArrangement)
-    {
-        [_browser.sources removeObserver:self forKeyPath:@"arrangedObjects" context:SidebarPresentationContext];
-        _observesSidebarArrangement = NO;
-    }
-    for (DataNodeIdentifier *source in _observedSidebarSources)
-        for (NSString *key in @[@"description", @"dictionary", @"location", @"port", @"aetitle", @"detected"])
-            [source removeObserver:self forKeyPath:key context:SidebarPresentationContext];
-    [_observedSidebarSources release]; _observedSidebarSources = nil;
-    [_sidebarPresentations removeAllObjects];
     if ([_sourcesTableView.menu delegate] == self)
         [_sourcesTableView.menu setDelegate:nil];
     _sourcesTableView = nil;
     [[NSNotificationCenter defaultCenter] removeObserver:self name:NSApplicationDidBecomeActiveNotification object:NSApp];
-    [[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:self];
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(_verifyBonjourSources) object:nil];
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(_startBonjourBrowsers) object:nil];
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(_startOsirixBonjourBrowser) object:nil];
@@ -1145,11 +1120,6 @@ static void* const SidebarPresentationContext = @"SidebarPresentationContext";
         return;
     }
 
-    if (context == SidebarPresentationContext)
-    {
-        [self invalidateSidebarPresentations];
-        return;
-    }
 
     dontListenToSourcesChanges = YES;
 
@@ -1341,7 +1311,6 @@ static void* const SidebarPresentationContext = @"SidebarPresentationContext";
 
     [_browser reconcileHorosDirectSources];
 
-    [self invalidateSidebarPresentations];
     if( [_browser rowForSourceIdentifier: previousNode] == -1)
         [_browser performSelector: @selector(setDatabase:) withObject: DicomDatabase.defaultDatabase afterDelay: 0.01]; //This will guarantee that this will not happen in middle of a drag & drop, for example
     else
@@ -1658,6 +1627,15 @@ static void* const SidebarPresentationContext = @"SidebarPresentationContext";
     [_browser reconcileHorosDirectSources];
 }
 
+-(NSString*)tableView:(NSTableView*)tableView toolTipForCell:(NSCell*)cell rect:(NSRectPointer)rect tableColumn:(NSTableColumn*)tc row:(NSInteger)row mouseLocation:(NSPoint)mouseLocation
+{
+    DataNodeIdentifier* bs = [_browser sourceIdentifierAtRow:row];
+    NSString* tip = [bs toolTip];
+    if (tip)
+        return tip;
+    return @"";
+}
+
 -(void)menuNeedsUpdate:(NSMenu*)menu
 {
     [menu removeAllItems];
@@ -1705,95 +1683,21 @@ static void* const SidebarPresentationContext = @"SidebarPresentationContext";
     [_browser redrawSources];
 }
 
--(void)invalidateSidebarPresentations
+-(void)tableView:(NSTableView*)aTableView willDisplayCell:(PrettyCell*)cell forTableColumn:(NSTableColumn*)tableColumn row:(NSInteger)row
 {
-    if (_invalidated) return;
-    [_sidebarPresentations removeAllObjects];
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refreshSidebarViews) object:nil];
-    [self performSelector:@selector(refreshSidebarViews) withObject:nil afterDelay:0 inModes:@[NSRunLoopCommonModes]];
-}
-
--(void)synchronizeSidebarObservers
-{
-    NSArray *sources = [[_browser.sources.arrangedObjects copy] autorelease];
-    for (DataNodeIdentifier *source in _observedSidebarSources)
-        if ([sources indexOfObjectIdenticalTo:source] == NSNotFound)
-        {
-            for (NSString *key in @[@"description", @"dictionary", @"location", @"port", @"aetitle", @"detected"])
-                [source removeObserver:self forKeyPath:key context:SidebarPresentationContext];
-            [_sidebarPresentations removeObjectForKey:source];
-        }
-    for (DataNodeIdentifier *source in sources)
-        if ([_observedSidebarSources indexOfObjectIdenticalTo:source] == NSNotFound || !_observedSidebarSources)
-        {
-            [_sidebarPresentations removeObjectForKey:source];
-            for (NSString *key in @[@"description", @"dictionary", @"location", @"port", @"aetitle", @"detected"])
-                [source addObserver:self forKeyPath:key options:0 context:SidebarPresentationContext];
-        }
-    [_observedSidebarSources release];
-    _observedSidebarSources = [sources copy];
-}
-
--(void)configureSidebarCell:(HorosSidebarCellView*)cell source:(DataNodeIdentifier*)source
-{
-    NSDictionary *presentation = [_sidebarPresentations objectForKey:source];
-    if (!presentation)
+    cell.image = nil;
+    cell.font = [NSFont systemFontOfSize: [_browser fontSize: @"dbSourceFont"]];
+    cell.textColor = [aTableView isRowSelected:row] ? [NSColor alternateSelectedControlTextColor] : [NSColor labelColor];
+    [cell.rightSubviews removeAllObjects];
+    DataNodeIdentifier* bs = [_browser sourceIdentifierAtRow:row];
+    cell.title = bs.description;
+    [bs willDisplayCell:cell];
+    if (cell.image)
     {
-        presentation = @{@"title": source.description ?: @"", @"image": [source sidebarImage] ?: NSNull.null,
-                         @"tip": source.toolTip ?: @"", @"bold": @([source usesBoldSidebarFont])};
-        [_sidebarPresentations setObject:presentation forKey:source];
+        NSImage *sourceImage = [[cell.image copy] autorelease];
+        sourceImage.size = [sourceImage sizeByScalingProportionallyToSize:NSMakeSize(32, 32)];
+        cell.image = sourceImage;
     }
-    cell.objectValue = source;
-    cell.textField.stringValue = presentation[@"title"];
-    cell.countField.stringValue = @"";
-    cell.imageView.image = presentation[@"image"] == NSNull.null ? nil : presentation[@"image"];
-    cell.maximumImageSize = 32;
-    CGFloat size = [_browser fontSize:@"dbSourceFont"];
-    cell.textField.font = [presentation[@"bold"] boolValue] ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size];
-    cell.countField.font = cell.textField.font;
-    cell.toolTip = presentation[@"tip"];
-    cell.textField.toolTip = cell.toolTip;
-    cell.imageView.toolTip = cell.toolTip;
-    [cell updateSelectionColors];
-    cell.needsLayout = YES;
-}
-
--(NSView*)tableView:(NSTableView*)table viewForTableColumn:(NSTableColumn*)column row:(NSInteger)row
-{
-    if (table != _sourcesTableView || _invalidated || row < 0 || row >= [_browser sourcesCount]) return nil;
-    HorosSidebarCellView *cell = [table makeViewWithIdentifier:@"BrowserSource" owner:self];
-    if (!cell)
-    {
-        cell = [[[HorosSidebarCellView alloc] initWithFrame:NSMakeRect(0, 0, column.width, table.rowHeight)] autorelease];
-        cell.identifier = @"BrowserSource";
-    }
-    [self configureSidebarCell:cell source:[_browser sourceIdentifierAtRow:(int)row]];
-    return cell;
-}
-
--(void)refreshSidebarViews
-{
-    if (_invalidated) return;
-    [self synchronizeSidebarObservers];
-    NSRange rows = [_sourcesTableView rowsInRect:_sourcesTableView.visibleRect];
-    if (rows.location == NSNotFound) return;
-    NSUInteger end = MIN(NSMaxRange(rows), (NSUInteger)_sourcesTableView.numberOfRows);
-    for (NSUInteger row = rows.location; row < end; row++)
-    {
-        HorosSidebarCellView *cell = [_sourcesTableView viewAtColumn:0 row:row makeIfNecessary:NO];
-        if ([cell isKindOfClass:HorosSidebarCellView.class] && row < [_browser sourcesCount])
-            [self configureSidebarCell:cell source:[_browser sourceIdentifierAtRow:(int)row]];
-    }
-}
-
--(void)sidebarTableViewNeedsPresentationUpdate:(NSTableView*)table
-{
-    if (table == _sourcesTableView) [self refreshSidebarViews];
-}
-
--(void)sidebarVolumesDidChange:(NSNotification*)notification
-{
-    [_browser redrawSources];
 }
 
 
@@ -1860,8 +1764,11 @@ static void* const SidebarPresentationContext = @"SidebarPresentationContext";
     return identifier;
 }
 
--(NSImage*)sidebarImage { return [NSImage imageNamed:@"Horos.icns"]; }
--(BOOL)usesBoldSidebarFont { return YES; }
+-(void)willDisplayCell:(PrettyCell*)cell
+{
+    cell.font = [NSFont boldSystemFontOfSize: [[BrowserController currentBrowser] fontSize: @"dbSourceFont"]];
+    cell.image = [NSImage imageNamed:@"Horos.icns"];
+}
 
 -(NSString*)description
 {

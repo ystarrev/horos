@@ -44,7 +44,6 @@
 
 #include <objc/runtime.h>
 #include <math.h>
-#include <float.h>
 
 #import "DicomDatabase.h"
 #import "DicomDatabase+Routing.h"
@@ -300,74 +299,15 @@ NSString* asciiString(NSString* str)
 
 @end
 
-static NSDictionary *HorosDatabaseOutlineSnapshots(DicomDatabase *database, NSArray *studyIDs, NSUInteger revision)
+static const CGFloat HorosDatabaseSidebarMinimumWidth = 192;
+static const CGFloat HorosDatabaseContentMinimumWidth = 400;
+
+static CGFloat HorosDatabaseSidebarMaximumWidth(NSSplitView *split)
 {
-    NSManagedObjectContext *context = [database independentContext];
-    if (!context) return nil;
-    NSMutableDictionary *snapshots = [NSMutableDictionary dictionary];
-    __block BOOL succeeded = NO;
-    N2PerformManagedObjectContextBlockAndWait(context, ^{
-        @try
-        {
-            NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Study"];
-            request.predicate = [NSPredicate predicateWithFormat:@"SELF IN %@", studyIDs];
-            request.relationshipKeyPathsForPrefetching = @[@"series", @"albums"];
-            NSError *error = nil;
-            NSArray *studies = [context executeFetchRequest:request error:&error];
-            if (!studies)
-            {
-                NSLog(@"Database outline snapshot failed: %@", error);
-                return;
-            }
-            for (DicomStudy *study in studies)
-            {
-                NSUInteger count = 0;
-                NSDate *latestDate = nil;
-                for (DicomSeries *series in study.series)
-                {
-                    if ([DicomStudy displaySeriesWithSOPClassUID:series.seriesSOPClassUID andSeriesDescription:series.name]) count++;
-                    if (series.id.intValue != 5003 || ![series.name isEqualToString:@"OsiriX Report SR"] ||
-                        ![DCMAbstractSyntaxUID isStructuredReport:series.seriesSOPClassUID]) continue;
-                    for (DicomImage *image in series.images)
-                        if (image.date && (!latestDate || [image.date compare:latestDate] == NSOrderedDescending)) latestDate = image.date;
-                }
-                snapshots[study.objectID] = @{@"reportURL": latestDate ?: NSNull.null,
-                    @"noSeries": [NSString stringWithFormat:@"%lu", (unsigned long)count],
-                    @"albumsNames": study.albumsNames ?: @"", @"revision": @(revision)};
-            }
-            succeeded = YES;
-        }
-        @catch (NSException *exception) { N2LogExceptionWithStackTrace(exception); }
-    });
-    return succeeded ? [[snapshots copy] autorelease] : nil;
+    return MAX(0, NSWidth(split.bounds) - split.dividerThickness - HorosDatabaseContentMinimumWidth);
 }
 
-@interface BrowserController () <NSTextFieldDelegate, NSOutlineViewDelegate, NSOutlineViewDataSource>
-
-- (void)resetDatabaseOutlineDerivedCache;
-- (void)invalidateDatabaseOutlineDerivedValues;
-- (void)databaseOutlineContextDidSave:(NSNotification *)notification;
-- (NSDictionary *)cachedDatabaseOutlineStudyValues:(id)item;
-- (void)loadPendingDatabaseOutlineValues;
-- (void)retryDatabaseOutlineValues;
-- (void)refreshVisibleDatabaseOutlineCellsForStudyIDs:(NSSet *)studyIDs;
-- (void)databaseOutlineNeedsPresentationUpdate:(NSOutlineView *)outline;
-- (void)configureDatabaseOutlineCell:(HorosDatabaseOutlineCellView *)cell column:(NSTableColumn *)column item:(id)item;
-- (BOOL)canEditDatabaseOutlineItem:(id)item column:(NSString *)identifier;
-- (void)databaseOutlineControlChanged:(NSControl *)sender;
-- (NSView *)albumSidebarViewForTable:(NSTableView *)table column:(NSTableColumn *)column row:(NSInteger)row;
-- (void)configureAlbumSidebarCell:(HorosSidebarCellView *)cell row:(NSInteger)row;
-- (void)refreshAlbumSidebarViews;
-- (NSView *)comparativeHistoryViewForTable:(NSTableView *)table column:(NSTableColumn *)column row:(NSInteger)row;
-- (void)configureComparativeHistoryCell:(HorosComparativeHistoryCellView *)cell row:(NSInteger)row;
-- (void)refreshComparativeHistoryViews;
-- (void)ensureAlbumSidebarCountCache;
-- (void)scheduleAlbumSidebarCountRefresh;
-- (void)refreshAlbumSidebarCountsIfNeeded;
-- (void)publishAlbumSidebarCount:(NSString *)count albumID:(NSManagedObjectID * _Nullable)albumID database:(DicomDatabase *)database context:(NSManagedObjectContext *)context;
-- (void)applyAlbumSidebarCountUpdate:(NSDictionary *)update;
-- (void)tableViewSelectionDidChange:(NSNotification *)notification;
-- (void)outlineViewSelectionDidChange:(NSNotification * _Nullable)aNotification;
+@interface BrowserController ()
 
 - (int)findObjectOnContextQueue:(NSString *)request table:(NSString *)table execute:(NSString *)execute elements:(NSString **)elements;
 - (NSArray *)subSearchForComparativeStudiesOnContextQueue:(id)studySelectedID database:(DicomDatabase *)database;
@@ -434,60 +374,6 @@ static NSDictionary *HorosDatabaseOutlineSnapshots(DicomDatabase *database, NSAr
 -(void)databaseOutlineColumnLayoutDidChange:(NSNotification*)notification;
 -(void)saveDatabaseWindowFramePreference;
 
-@end
-
-@interface HorosComparativeHistoryDelegate : NSObject <NSTableViewDelegate>
-{
-    BrowserController *_browser;
-}
-- (instancetype)initWithBrowser:(BrowserController *)browser;
-@end
-
-@implementation HorosComparativeHistoryDelegate
-- (instancetype)initWithBrowser:(BrowserController *)browser
-{
-    if ((self = [super init])) _browser = browser;
-    return self;
-}
-- (NSView *)tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row
-{
-    return [_browser comparativeHistoryViewForTable:table column:column row:row];
-}
-- (void)tableViewSelectionDidChange:(NSNotification *)notification
-{
-    [_browser tableViewSelectionDidChange:notification];
-}
-- (void)sidebarTableViewNeedsPresentationUpdate:(NSTableView *)table
-{
-    [_browser refreshComparativeHistoryViews];
-}
-@end
-
-@interface HorosAlbumSidebarDelegate : NSObject <NSTableViewDelegate>
-{
-    BrowserController *_browser;
-}
-- (instancetype)initWithBrowser:(BrowserController *)browser;
-@end
-
-@implementation HorosAlbumSidebarDelegate
-- (instancetype)initWithBrowser:(BrowserController *)browser
-{
-    if ((self = [super init])) _browser = browser;
-    return self;
-}
-- (NSView *)tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row
-{
-    return [_browser albumSidebarViewForTable:table column:column row:row];
-}
-- (void)tableViewSelectionDidChange:(NSNotification *)notification
-{
-    [_browser tableViewSelectionDidChange:notification];
-}
-- (void)sidebarTableViewNeedsPresentationUpdate:(NSTableView *)table
-{
-    [_browser refreshAlbumSidebarViews];
-}
 @end
 
 @interface BrowserControllerClassHelper : NSObject
@@ -1891,12 +1777,6 @@ static NSConditionLock *threadLock = nil;
 
 -(void)refreshAfterDatabaseImport
 {
-    if (_databaseOutlineEditingItem)
-    {
-        _databaseImportRefreshScheduled = NO;
-        _databaseOutlineRefreshDeferred = YES;
-        return;
-    }
     _databaseImportRefreshScheduled = NO;
     BOOL benchmark = _benchmarkDatabaseImportRefresh;
     _benchmarkDatabaseImportRefresh = NO;
@@ -1904,7 +1784,6 @@ static NSConditionLock *threadLock = nil;
     [_pendingImportedStudyIDs removeAllObjects];
     if (!_database) return;
 
-    [self invalidateDatabaseOutlineDerivedValues];
     CFTimeInterval started = CACurrentMediaTime();
     [self invalidateSmartAlbumFetch];
     [self outlineViewRefresh];
@@ -1928,7 +1807,6 @@ static NSConditionLock *threadLock = nil;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refreshAfterDatabaseImport) object:nil];
     _databaseImportRefreshScheduled = NO;
     _benchmarkDatabaseImportRefresh = NO;
-    _databaseOutlineRefreshDeferred = NO;
     [_pendingImportedStudyIDs release];
     _pendingImportedStudyIDs = nil;
 }
@@ -1946,7 +1824,6 @@ static NSConditionLock *threadLock = nil;
         [self performSelectorOnMainThread:@selector(_observeDatabaseDidChangeContextNotification:) withObject:notification waitUntilDone:NO modes:[NSArray arrayWithObject:NSRunLoopCommonModes]];
     else
     {
-        [self resetDatabaseOutlineDerivedCache];
         [self invalidateSmartAlbumFetch];
         [self outlineViewRefresh];
         [self refreshAlbums];
@@ -1982,7 +1859,6 @@ static NSConditionLock *threadLock = nil;
 
 -(void) willChangeContext
 {
-    [self resetDatabaseOutlineDerivedCache];
     [self cancelPendingDatabaseImportRefresh];
     [self waitForRunningProcesses];
     
@@ -2037,7 +1913,6 @@ static NSConditionLock *threadLock = nil;
     
     if (_database != db)
     {
-        if (_databaseOutlineEditingItem && ![self.window makeFirstResponder:databaseOutline]) return;
         [self cancelPendingDatabaseImportRefresh];
         @try
         {
@@ -3413,11 +3288,6 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
 {
     if( databaseOutline == nil) return nil;
     if( loadingIsOver == NO) return nil;
-    if (_databaseOutlineEditingItem)
-    {
-        _databaseOutlineRefreshDeferred = YES;
-        return nil;
-    }
     
     if( [[NSUserDefaults standardUserDefaults] boolForKey: @"hideListenerError"])
     {
@@ -4035,10 +3905,7 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
         activityThread.status = NSLocalizedString(@"Counting database studies...", nil);
         activityThread.progress = -1;
         
-        DicomDatabase *currentDatabase = [[self.database retain] autorelease];
-        NSManagedObjectContext *displayContext = [[currentDatabase.managedObjectContext retain] autorelease];
-        DicomDatabase* idatabase = [currentDatabase independentDatabase];
-        NSNumberFormatter *countFormatter = [[decimalNumberFormatter copy] autorelease];
+        DicomDatabase* idatabase = [self.database independentDatabase];
         if (!idatabase)
         {
             _computingNumberOfStudiesForAlbums = NO;
@@ -4071,7 +3938,7 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
             {
                 N2LogExceptionWithStackTrace(e);
             }
-            [NoOfStudies addObject: count >= 0 ? [countFormatter stringForObjectValue:[NSNumber numberWithInteger:count]] : @"#"];
+            [NoOfStudies addObject: count >= 0 ? [decimalNumberFormatter stringForObjectValue:[NSNumber numberWithInt:count]] : @"#"];
 
             @synchronized (_albumNoOfStudiesCache)
             {
@@ -4080,9 +3947,11 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
                 else
                     [_albumNoOfStudiesCache replaceObjectAtIndex:0 withObject:[NoOfStudies objectAtIndex:0]];
             }
-            [self publishAlbumSidebarCount:NoOfStudies[0] albumID:nil database:currentDatabase context:displayContext];
+            [albumTable performSelectorOnMainThread:@selector(reloadData) withObject:nil waitUntilDone:NO modes:[NSArray arrayWithObject:NSRunLoopCommonModes]];
             
             // compute every album's studies count
+            
+            DicomDatabase *currentDatabase = _database;
             
             NSUInteger albumIndex = 0;
             for (NSManagedObjectID* albumObjectID in albumObjectIDs)
@@ -4094,7 +3963,6 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
                 }
                 
                 DicomAlbum* ialbum = [idatabase objectWithID:albumObjectID];
-                if (!ialbum || ialbum.isDeleted) continue;
                 NSUInteger countCacheIndex = NoOfStudies.count;
                 count = -1;
                 if( ialbum.smartAlbum.boolValue == YES)
@@ -4108,7 +3976,7 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
                             [_albumNoOfStudiesCache addObject:@"#"];
                         [_albumNoOfStudiesCache replaceObjectAtIndex:countCacheIndex withObject:@"..."];
                     }
-                    [self publishAlbumSidebarCount:@"..." albumID:albumObjectID database:currentDatabase context:displayContext];
+                    [albumTable performSelectorOnMainThread:@selector(reloadData) withObject:nil waitUntilDone:NO modes:[NSArray arrayWithObject:NSRunLoopCommonModes]];
 
                     NSError *countError = nil;
                     NSPredicate *smartAlbumPredicate = [NSCompoundPredicate andPredicateWithSubpredicates:
@@ -4137,7 +4005,7 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
                         count = ialbum.studies.count;
                 }
                 
-                NSString *formattedCount = count >= 0 ? [countFormatter stringForObjectValue:[NSNumber numberWithInteger:count]] : @"#";
+                NSString *formattedCount = count >= 0 ? [decimalNumberFormatter stringForObjectValue:[NSNumber numberWithInteger:count]] : @"#";
                 [NoOfStudies addObject:formattedCount];
 
                 if( ialbum.smartAlbum.boolValue == YES)
@@ -4151,8 +4019,8 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
                             [_albumNoOfStudiesCache replaceObjectAtIndex:countCacheIndex withObject:formattedCount];
                         }
                     }
+                    [albumTable performSelectorOnMainThread:@selector(reloadData) withObject:nil waitUntilDone:NO modes:[NSArray arrayWithObject:NSRunLoopCommonModes]];
                 }
-                [self publishAlbumSidebarCount:formattedCount albumID:albumObjectID database:currentDatabase context:displayContext];
 
                 albumIndex++;
                 if( albumObjectIDs.count)
@@ -4170,6 +4038,7 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
 
             activityThread.progress = 1;
             
+            [albumTable performSelectorOnMainThread: @selector(reloadData) withObject: nil waitUntilDone: NO  modes:[NSArray arrayWithObject:NSRunLoopCommonModes]];
         }
         @catch (NSException * e)
         {
@@ -4180,7 +4049,6 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
         N2LogExceptionWithStackTrace(e);
     } @finally {
         _computingNumberOfStudiesForAlbums = NO;
-        [self performSelectorOnMainThread:@selector(refreshAlbumSidebarViews) withObject:nil waitUntilDone:NO modes:@[NSRunLoopCommonModes]];
         [pool release];
     }
 }
@@ -5667,7 +5535,7 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
     }
 }
 
-- (void)outlineViewSelectionDidChange:(NSNotification * _Nullable)aNotification
+- (void)outlineViewSelectionDidChange:(NSNotification *)aNotification
 {
     if( [NSThread isMainThread] == NO)
         N2LogStackTrace( @"***** We must be on MAIN thread");
@@ -7197,177 +7065,6 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
     return returnVal;
 }
 
-- (void)resetDatabaseOutlineDerivedCache
-{
-    _databaseOutlineCacheGeneration++;
-    _databaseOutlineCacheRevision++;
-    [_databaseOutlineCacheQueue cancelAllOperations];
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(loadPendingDatabaseOutlineValues) object:nil];
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(retryDatabaseOutlineValues) object:nil];
-    if (_databaseOutlineCacheContext)
-        [[NSNotificationCenter defaultCenter] removeObserver:self name:NSManagedObjectContextDidSaveNotification object:_databaseOutlineCacheContext];
-    [_databaseOutlineCacheDatabase release];
-    _databaseOutlineCacheDatabase = [_database retain];
-    [_databaseOutlineCacheContext release];
-    _databaseOutlineCacheContext = [_database.managedObjectContext retain];
-    if (_databaseOutlineCacheContext)
-        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(databaseOutlineContextDidSave:) name:NSManagedObjectContextDidSaveNotification object:_databaseOutlineCacheContext];
-    if (!_databaseOutlineDerivedCache)
-    {
-        _databaseOutlineDerivedCache = [[NSCache alloc] init];
-        _databaseOutlineDerivedCache.countLimit = 2048;
-        _databaseOutlinePendingIDs = [[NSMutableSet alloc] init];
-        _databaseOutlineInFlightIDs = [[NSMutableSet alloc] init];
-        _databaseOutlineCacheQueue = [[NSOperationQueue alloc] init];
-        _databaseOutlineCacheQueue.maxConcurrentOperationCount = 1;
-        _databaseOutlineCacheQueue.qualityOfService = NSQualityOfServiceUtility;
-    }
-    [_databaseOutlineDerivedCache removeAllObjects];
-    [_databaseOutlinePendingIDs removeAllObjects];
-    [_databaseOutlineInFlightIDs removeAllObjects];
-    _databaseOutlineCacheLoading = NO;
-    _databaseOutlineCacheModification = _database.timeOfLastModification;
-}
-
-- (void)invalidateDatabaseOutlineDerivedValues
-{
-    _databaseOutlineCacheRevision++;
-    _databaseOutlineCacheModification = _database.timeOfLastModification;
-}
-
-- (void)databaseOutlineContextDidSave:(NSNotification *)notification
-{
-    if (![NSThread isMainThread])
-    {
-        [self performSelectorOnMainThread:@selector(databaseOutlineContextDidSave:) withObject:notification waitUntilDone:NO];
-        return;
-    }
-    if (notification.object != _database.managedObjectContext) return;
-    [self invalidateDatabaseOutlineDerivedValues];
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(databaseOutlineNeedsPresentationUpdate:) object:databaseOutline];
-    [self performSelector:@selector(databaseOutlineNeedsPresentationUpdate:) withObject:databaseOutline afterDelay:0 inModes:@[NSRunLoopCommonModes]];
-}
-
-- (NSDictionary *)cachedDatabaseOutlineStudyValues:(id)item
-{
-    DicomStudy *study = [item isKindOfClass:DicomSeries.class] ? [item study] : item;
-    if (![study isKindOfClass:DicomStudy.class] || study.isDeleted || study.objectID.isTemporaryID) return nil;
-    if (_databaseOutlineCacheDatabase != _database || _databaseOutlineCacheContext != _database.managedObjectContext)
-        [self resetDatabaseOutlineDerivedCache];
-    if (_databaseOutlineCacheModification != _database.timeOfLastModification)
-        [self invalidateDatabaseOutlineDerivedValues];
-    NSManagedObjectID *objectID = study.objectID;
-    NSDictionary *snapshot = [_databaseOutlineDerivedCache objectForKey:objectID];
-    NSTimeInterval retryAfter = [snapshot[@"retryAfter"] doubleValue];
-    BOOL retryDue = retryAfter > 0 && retryAfter <= NSDate.timeIntervalSinceReferenceDate;
-    if ((!snapshot || [snapshot[@"revision"] unsignedIntegerValue] != _databaseOutlineCacheRevision || retryDue) &&
-        ![_databaseOutlineInFlightIDs containsObject:objectID] && ![_databaseOutlinePendingIDs containsObject:objectID])
-    {
-        [_databaseOutlinePendingIDs addObject:objectID];
-        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(loadPendingDatabaseOutlineValues) object:nil];
-        [self performSelector:@selector(loadPendingDatabaseOutlineValues) withObject:nil afterDelay:0 inModes:@[NSRunLoopCommonModes]];
-    }
-    return snapshot;
-}
-
-- (void)loadPendingDatabaseOutlineValues
-{
-    if (_databaseOutlineCacheLoading || !_databaseOutlinePendingIDs.count || !_database) return;
-    NSArray *studyIDs = [_databaseOutlinePendingIDs allObjects];
-    if (studyIDs.count > 32) studyIDs = [studyIDs subarrayWithRange:NSMakeRange(0, 32)];
-    for (NSManagedObjectID *objectID in studyIDs)
-    {
-        [_databaseOutlinePendingIDs removeObject:objectID];
-        [_databaseOutlineInFlightIDs addObject:objectID];
-    }
-    DicomDatabase *database = _database;
-    NSManagedObjectContext *displayContext = _database.managedObjectContext;
-    NSUInteger generation = _databaseOutlineCacheGeneration, revision = _databaseOutlineCacheRevision;
-    _databaseOutlineCacheLoading = YES;
-    [_databaseOutlineCacheQueue addOperationWithBlock:^{
-        @autoreleasepool {
-            NSDictionary *snapshots = nil;
-            @try { snapshots = HorosDatabaseOutlineSnapshots(database, studyIDs, revision); }
-            @catch (NSException *exception) { N2LogExceptionWithStackTrace(exception); }
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (generation != _databaseOutlineCacheGeneration) return;
-                if (database != _database || displayContext != _database.managedObjectContext)
-                {
-                    [self resetDatabaseOutlineDerivedCache];
-                    [self refreshVisibleDatabaseOutlineCellsForStudyIDs:nil];
-                    return;
-                }
-                _databaseOutlineCacheLoading = NO;
-                NSMutableSet *changed = [NSMutableSet set];
-                NSTimeInterval retryDelay = 30;
-                for (NSManagedObjectID *objectID in studyIDs)
-                {
-                    [_databaseOutlineInFlightIDs removeObject:objectID];
-                    NSDictionary *old = [[[_databaseOutlineDerivedCache objectForKey:objectID] retain] autorelease];
-                    NSDictionary *snapshot = snapshots[objectID];
-                    if (!snapshot)
-                    {
-                        NSMutableDictionary *fallback = !snapshots && old ? [[old mutableCopy] autorelease] :
-                            [NSMutableDictionary dictionaryWithDictionary:@{@"reportURL": NSNull.null, @"noSeries": @"", @"albumsNames": @""}];
-                        fallback[@"revision"] = @(revision);
-                        if (!snapshots)
-                        {
-                            NSUInteger failures = [old[@"revision"] unsignedIntegerValue] == revision ? [old[@"retryCount"] unsignedIntegerValue] : 0;
-                            NSTimeInterval delay = MIN(30.0, pow(2.0, MIN((NSUInteger)5, failures)));
-                            fallback[@"retryCount"] = @(MIN((NSUInteger)6, failures + 1));
-                            fallback[@"retryAfter"] = @(NSDate.timeIntervalSinceReferenceDate + delay);
-                            retryDelay = MIN(retryDelay, delay);
-                        }
-                        snapshot = [[fallback copy] autorelease];
-                    }
-                    [_databaseOutlineDerivedCache setObject:snapshot forKey:objectID];
-                    if (![old[@"reportURL"] isEqual:snapshot[@"reportURL"]] || ![old[@"noSeries"] isEqual:snapshot[@"noSeries"]] ||
-                        ![old[@"albumsNames"] isEqual:snapshot[@"albumsNames"]]) [changed addObject:objectID];
-                }
-                [self refreshVisibleDatabaseOutlineCellsForStudyIDs:revision == _databaseOutlineCacheRevision ? changed : nil];
-                if (!snapshots)
-                {
-                    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(retryDatabaseOutlineValues) object:nil];
-                    [self performSelector:@selector(retryDatabaseOutlineValues) withObject:nil afterDelay:retryDelay inModes:@[NSRunLoopCommonModes]];
-                }
-                [self loadPendingDatabaseOutlineValues];
-            });
-        }
-    }];
-}
-
-- (void)retryDatabaseOutlineValues
-{
-    [self refreshVisibleDatabaseOutlineCellsForStudyIDs:nil];
-}
-
-- (void)databaseOutlineNeedsPresentationUpdate:(NSOutlineView *)outline
-{
-    if (outline == databaseOutline) [self refreshVisibleDatabaseOutlineCellsForStudyIDs:nil];
-}
-
-- (void)refreshVisibleDatabaseOutlineCellsForStudyIDs:(NSSet *)studyIDs
-{
-    NSRange rows = [databaseOutline rowsInRect:databaseOutline.visibleRect];
-    if (rows.location == NSNotFound) return;
-    NSUInteger end = MIN(NSMaxRange(rows), (NSUInteger)databaseOutline.numberOfRows);
-    for (NSUInteger row = rows.location; row < end; row++)
-    {
-        id item = [databaseOutline itemAtRow:row];
-        if (studyIDs)
-        {
-            DicomStudy *study = [item isKindOfClass:DicomSeries.class] ? [(DicomSeries *)item study] : item;
-            if (![study isKindOfClass:DicomStudy.class] || ![studyIDs containsObject:study.objectID]) continue;
-        }
-        for (NSUInteger column = 0; column < databaseOutline.tableColumns.count; column++)
-        {
-            HorosDatabaseOutlineCellView *cell = [databaseOutline viewAtColumn:column row:row makeIfNecessary:NO];
-            if ([cell isKindOfClass:HorosDatabaseOutlineCellView.class] && !cell.textField.currentEditor)
-                [self configureDatabaseOutlineCell:cell column:databaseOutline.tableColumns[column] item:item];
-        }
-    }
-}
-
 - (id)intOutlineView:(NSOutlineView *)outlineView objectValueForTableColumn:(NSTableColumn *)tableColumn byItem:(id)item
 {
     if( [self isSurgicalProcedureItem:item])
@@ -7380,8 +7077,21 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
             if( [item valueForKey:@"reportURL"])
             {
                 DicomStudy *study = (DicomStudy*) item;
-                id date = [self cachedDatabaseOutlineStudyValues:study][@"reportURL"];
-                return date == NSNull.null ? nil : date;
+                // reportImage/reportSRSeries may merge duplicate series. Drawing must be read-only.
+                NSDate *latestDate = nil;
+                for (DicomSeries *series in study.series)
+                {
+                    if (series.id.intValue != 5003 || ![series.name isEqualToString:@"OsiriX Report SR"] ||
+                        ![DCMAbstractSyntaxUID isStructuredReport:series.seriesSOPClassUID])
+                        continue;
+                    for (DicomImage *image in series.images)
+                    {
+                        NSDate *date = [image valueForKey:@"date"];
+                        if (date && (!latestDate || [date compare:latestDate] == NSOrderedDescending))
+                            latestDate = date;
+                    }
+                }
+                return latestDate;
             }
             else return nil;
         }
@@ -7495,16 +7205,17 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
     {
         if ([item isKindOfClass:[DicomStudy class]] && ![item isDistant])
         {
-            return [self cachedDatabaseOutlineStudyValues:item][@"noSeries"] ?: @"";
+            NSUInteger count = 0;
+            for (DicomSeries *series in [(DicomStudy *)item series])
+                if ([DicomStudy displaySeriesWithSOPClassUID:series.seriesSOPClassUID
+                                      andSeriesDescription:series.name])
+                    count++;
+            return [NSString stringWithFormat:@"%lu", (unsigned long)count];
         }
         NSArray *series = [item valueForKey:@"imageSeries"];
         return series ? [NSString stringWithFormat:@"%lu", (unsigned long)series.count] : @"";
     }
     
-    if ([[tableColumn identifier] isEqualToString:@"albumsNames"] && ![item isDistant] &&
-        ([item isKindOfClass:DicomStudy.class] || [item isKindOfClass:DicomSeries.class]))
-        return [self cachedDatabaseOutlineStudyValues:item][@"albumsNames"] ?: @"";
-
     id value = nil;
     BOOL accessed = NO;
     
@@ -7531,6 +7242,25 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
     return value;
 }
 
+- (id)outlineView:(NSOutlineView *)outlineView objectValueForTableColumn:(NSTableColumn *)tableColumn byItem:(id)item
+{
+    if (_database == nil)
+        return nil;
+    [item retain];
+    @try {
+        return [self intOutlineView:outlineView objectValueForTableColumn:tableColumn byItem:item];
+    }
+    @catch (NSException* e)
+    {
+        N2LogExceptionWithStackTrace(e);
+    }
+    @finally {
+        [item release];
+    }
+    
+    return nil;
+}
+
 - (void) setDatabaseValue:(id) object item:(id) item forKey:(NSString*) key
 {
     if( [item isDistant])
@@ -7546,7 +7276,6 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
         {
             for( id managedObject in [self databaseSelection])
             {
-                if ([managedObject isDistant] || [self isSurgicalProcedureItem:managedObject]) continue;
                 if( [object intValue] >= 0)
                     [managedObject setValue:object forKey:key];
             }
@@ -7555,7 +7284,6 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
         {
             for( id managedObject in [self databaseSelection])
             {
-                if ([managedObject isDistant] || [self isSurgicalProcedureItem:managedObject]) continue;
                 if( [[managedObject valueForKey:@"type"] isEqualToString:@"Study"])
                     [managedObject setValue:[NSNumber numberWithBool: [object intValue]] forKey: @"lockedStudy"];
             }
@@ -7564,7 +7292,6 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
         {
             for( id managedObject in [self databaseSelection])
             {
-                if ([managedObject isDistant] || [self isSurgicalProcedureItem:managedObject]) continue;
                 [managedObject setValue:object forKey:key];
             }
         }
@@ -7579,7 +7306,6 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
     }
     
     [_database save:NULL];
-    [self invalidateDatabaseOutlineDerivedValues];
     
     if( [QueryController currentQueryController])
         [[QueryController currentQueryController] refresh: self];
@@ -7602,7 +7328,6 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
 
 - (void)outlineView:(NSOutlineView *)outlineView sortDescriptorsDidChange:(NSArray *)oldDescriptors
 {
-    if (_databaseOutlineEditingItem && ![self.window makeFirstResponder:databaseOutline]) return;
     if( outlineView == databaseOutline)
         [self saveDatabaseOutlineViewState];
 
@@ -7614,229 +7339,182 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
     [databaseOutline scrollRowToVisible: [databaseOutline selectedRow]];
 }
 
-- (BOOL)canEditDatabaseOutlineItem:(id)item column:(NSString *)identifier
+-(NSString*)outlineView:(NSOutlineView*)outlineView toolTipForCell:(NSCell*)cell rect:(NSRectPointer)rect tableColumn:(NSTableColumn*)tableColumn item:(id)item mouseLocation:(NSPoint)mouseLocation
 {
-    return item && _database && !_database.isReadOnly && ![item isDistant] && ![self isSurgicalProcedureItem:item] &&
-        [@[@"comment", @"comment2", @"comment3", @"comment4", @"stateText", @"lockedStudy"] containsObject:identifier];
-}
-
-- (void)configureDatabaseOutlineCell:(HorosDatabaseOutlineCellView *)cell column:(NSTableColumn *)column item:(id)item
-{
-    if (!_database || cell.textField.currentEditor) return;
-    NSString *identifier = column.identifier;
-    BOOL surgery = [self isSurgicalProcedureItem:item];
-    BOOL study = !surgery && [[item valueForKey:@"type"] isEqualToString:@"Study"];
-    BOOL distant = !surgery && [item isDistant];
-    cell.objectValue = item;
-    cell.relatedPatient = NO;
-    cell.normalTextColor = NSColor.controlTextColor;
-    cell.imageView.image = nil;
-    cell.imageView.toolTip = nil;
-    cell.textField.toolTip = nil;
-    cell.toolTip = distant ? NSLocalizedString(@"Double-Click to retrieve", nil) : nil;
-    cell.textField.identifier = identifier;
-    cell.textField.delegate = self;
-    cell.textField.editable = [identifier hasPrefix:@"comment"] && [self canEditDatabaseOutlineItem:item column:identifier];
-    cell.textField.selectable = cell.textField.editable;
-    cell.textField.stringValue = @"";
-    cell.textField.lineBreakMode = surgery ? NSLineBreakByTruncatingTail : NSLineBreakByTruncatingMiddle;
-    cell.textField.alignment = [[column dataCell] alignment];
-    CGFloat size = [self fontSize:study || surgery ? @"dbFont" : @"dbSeriesFont"];
-    NSFont *font = [NSFont boldSystemFontOfSize:size];
-    if (surgery) font = [NSFont systemFontOfSize:size weight:NSFontWeightSemibold];
-    else if (distant && study) font = [NSFont fontWithName:DISTANTSTUDYFONT size:size] ?: [NSFont systemFontOfSize:size];
-    else if (study && originalOutlineViewArray && ![_originalOutlineStudies containsObject:item]) font = [NSFont systemFontOfSize:size];
-    cell.textField.font = font;
+    if ([item isDistant])
+        return NSLocalizedString( @"Double-Click to retrieve", nil);;
+    
     @try
     {
-        id value = [self intOutlineView:databaseOutline objectValueForTableColumn:column byItem:item];
-        if (cell.statusPopup)
+        if ([[tableColumn identifier] isEqualToString:@"name"])
         {
-            cell.statusPopup.hidden = surgery;
-            cell.statusPopup.enabled = [self canEditDatabaseOutlineItem:item column:identifier];
-            if (cell.statusPopup.numberOfItems != statesArray.count)
+            NSRect imageFrame = NSMakeRect(rect->origin.x, rect->origin.y, rect->size.height, rect->size.height);
+            if (NSPointInRect(mouseLocation, imageFrame))
             {
-                [cell.statusPopup removeAllItems];
-                [cell.statusPopup addItemsWithTitles:statesArray ?: @[]];
+                NSDate* now = [NSDate date];
+                NSDate* today0 = [NSDate dateWithTimeIntervalSinceReferenceDate:floor([now timeIntervalSinceReferenceDate]/(60*60*24))*(60*60*24)];
+                NSDate* acqDate = [item valueForKey:@"date"];
+                NSTimeInterval acqInterval = [now timeIntervalSinceDate:acqDate];
+                NSTimeInterval addInterval = [now timeIntervalSinceDate:[item valueForKey:@"dateAdded"]];
+                
+                if (acqInterval <= 60*10) return NSLocalizedString(@"Acquired within the last 10 minutes", nil);
+                else if (acqInterval <= 60*60) return NSLocalizedString(@"Acquired within the last hour", nil);
+                else if (acqInterval <= 4*60*60) return NSLocalizedString(@"Acquired within the last 4 hours", nil);
+                else if ([acqDate timeIntervalSinceDate:today0] >= 0) return NSLocalizedString(@"Acquired today", nil); // today
+                else if (addInterval <= 60) return NSLocalizedString(@"Added within the last 60 seconds", nil);
             }
-            if (cell.statusPopup.numberOfItems)
-                [cell.statusPopup selectItemAtIndex:MAX(0, MIN((NSInteger)cell.statusPopup.numberOfItems - 1, [value integerValue]))];
-            cell.statusPopup.font = font;
-            cell.statusPopup.controlSize = databaseOutline.rowHeight < 17 ? NSControlSizeMini : NSControlSizeSmall;
-            cell.statusPopup.target = self;
-            cell.statusPopup.action = @selector(databaseOutlineControlChanged:);
-            [cell.statusPopup setAccessibilityLabel:[[column headerCell] stringValue]];
         }
-        else if (cell.lockButton)
+    } @catch (NSException* e) {
+    }
+    
+    return nil;
+}
+
+- (void)outlineView: (NSOutlineView *)outlineView willDisplayCell: (id)cell forTableColumn: (NSTableColumn *)tableColumn item: (id)item
+{
+    [cell setHighlighted: NO];
+    
+    if( [cell isKindOfClass: [ImageAndTextCell class]])
+    {
+        [(ImageAndTextCell*) cell setImage: nil];
+        [(ImageAndTextCell*) cell setLastImage: nil];
+    }
+
+    if( [self isSurgicalProcedureItem:item])
+    {
+        if( [cell respondsToSelector:@selector(setDrawsBackground:)])
+            [cell setDrawsBackground:NO];
+        if( [cell respondsToSelector:@selector(setTextColor:)])
+            [cell setTextColor:[NSColor systemOrangeColor]];
+        [cell setFont:[NSFont systemFontOfSize:[self fontSize:@"dbFont"] weight:NSFontWeightSemibold]];
+        [cell setLineBreakMode:NSLineBreakByTruncatingTail];
+
+        if( [[tableColumn identifier] isEqualToString:@"lockedStudy"] && [cell respondsToSelector:@selector(setTransparent:)])
+            [cell setTransparent:YES];
+        return;
+    }
+    
+    @try
+    {
+        if ([[item valueForKey:@"type"] isEqualToString: @"Study"])
         {
-            cell.lockButton.hidden = !study;
-            cell.lockButton.enabled = study && [self canEditDatabaseOutlineItem:item column:identifier];
-            cell.lockButton.state = [value boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
-            cell.lockButton.target = self;
-            cell.lockButton.action = @selector(databaseOutlineControlChanged:);
+            if( [[tableColumn identifier] isEqualToString:@"lockedStudy"])
+                [cell setTransparent: NO];
+            
+            if( [item isDistant])
+            {
+                [cell setFont: [NSFont fontWithName: DISTANTSTUDYFONT size: [self fontSize: @"dbFont"]]];
+            }
+            else if( originalOutlineViewArray)
+            {
+                if( [_originalOutlineStudies containsObject: item]) [cell setFont: [NSFont boldSystemFontOfSize: [self fontSize: @"dbFont"]]];
+                else [cell setFont: [NSFont systemFontOfSize: [self fontSize: @"dbFont"]]];
+            }
+            else [cell setFont: [NSFont boldSystemFontOfSize: [self fontSize: @"dbFont"]]];
+            
+            if( [[tableColumn identifier] isEqualToString:@"name"])
+            {
+                BOOL	icon = NO;
+                
+                if( [[NSUserDefaults standardUserDefaults] boolForKey: @"displaySamePatientWithColorBackground"] && [[self window] firstResponder] == outlineView)
+                {
+                    if( [[previousItem valueForKey: @"type"] isEqualToString:@"Study"])
+                    {
+                        if( previousItem != item && [self study: item matchesSamePatientAsStudy: previousItem])
+                        {
+                            [cell setDrawsBackground: YES];
+                            [cell setBackgroundColor: [NSColor disabledControlTextColor]];	//secondarySelectedControlColor]];
+                        }
+                        else
+                            [cell setDrawsBackground: NO];
+                    }
+                    else
+                        [cell setDrawsBackground: NO];
+                }
+                else
+                    [cell setDrawsBackground: NO];
+                
+                if( [[item valueForKey:@"date"] timeIntervalSinceNow] > -24*60*60)	// 24 hours
+                {
+                    NSDate *today = [[NSCalendar currentCalendar] startOfDayForDate:[NSDate date]];
+                    
+                    icon = YES;
+                    if( [[item valueForKey:@"date"] timeIntervalSinceNow] > -60*10) [(ImageAndTextCell*) cell setImage:[NSImage imageNamed:@"Realised1.tif"]];													// 10 min
+                    else if( [[item valueForKey:@"date"] timeIntervalSinceNow] > -60*60) [(ImageAndTextCell*) cell setImage:[NSImage imageNamed:@"Realised2.tif"]];												// 1 hour
+                    else if( [[item valueForKey:@"date"] timeIntervalSinceNow] > -4*60*60) [(ImageAndTextCell*) cell setImage:[NSImage imageNamed:@"Realised3.tif"]];											// 4 hours
+                    else if( [[item valueForKey:@"date"] timeIntervalSinceReferenceDate] > [today timeIntervalSinceReferenceDate]) [(ImageAndTextCell*) cell setImage:[NSImage imageNamed:@"Realised4.tif"]];	// today
+                    else icon = NO;
+                }
+                
+                if( icon == NO)
+                {
+                    if( [item valueForKey:@"dateAdded"] && [[item valueForKey:@"dateAdded"] timeIntervalSinceNow] > -60) [(ImageAndTextCell*) cell setImage:[NSImage imageNamed:@"Receiving.tif"]];
+                }
+            }
+            
+            if( [[tableColumn identifier] isEqualToString: @"reportURL"])
+            {
+                // Display the recorded link; availability is checked when opening, not while scrolling.
+                NSString *reportURL = [item valueForKey:@"reportURL"];
+                if (reportURL.length)
+                {
+                    static NSImage *localReportIcon = nil;
+                    static NSImage *webReportIcon = nil;
+                    static dispatch_once_t onceToken;
+                    dispatch_once(&onceToken, ^{
+                        localReportIcon = [[NSImage imageNamed:@"Report.icns"] copy];
+                        localReportIcon.size = NSMakeSize(16, 16);
+                        UTType *downloadType = [UTType typeWithFilenameExtension:@"download"] ?: UTTypeData;
+                        webReportIcon = [[[NSWorkspace sharedWorkspace] iconForContentType:downloadType] copy];
+                        if (!webReportIcon) webReportIcon = [localReportIcon retain];
+                        webReportIcon.size = NSMakeSize(16, 16);
+                    });
+                    BOOL webLink = [_database isLocal] &&
+                        ([reportURL hasPrefix:@"http://"] || [reportURL hasPrefix:@"https://"]);
+                    [(ImageAndTextCell *)cell setImage:webLink ? webReportIcon : localReportIcon];
+                }
+            }
         }
         else
         {
-            NSFormatter *formatter = [[column dataCell] formatter];
-            NSString *text = value && value != NSNull.null ? (formatter ? [formatter stringForObjectValue:value] : [value description]) : @"";
-            cell.textField.stringValue = text ?: @"";
-            if (surgery) cell.normalTextColor = NSColor.systemOrangeColor;
-            else if (!study && [@[@"name", @"studyName", @"modality"] containsObject:identifier] &&
-                     [text isEqualToString:NSLocalizedString(@"unknown", nil)])
-                cell.normalTextColor = NSColor.disabledControlTextColor;
-
-            if (study && [identifier isEqualToString:@"name"])
-            {
-                if ([[NSUserDefaults standardUserDefaults] boolForKey:@"displaySamePatientWithColorBackground"] &&
-                    self.window.firstResponder == databaseOutline && [[previousItem valueForKey:@"type"] isEqualToString:@"Study"] &&
-                    previousItem != item && [self study:item matchesSamePatientAsStudy:previousItem])
-                    cell.relatedPatient = YES;
-                NSDate *date = [item valueForKey:@"date"], *added = [item valueForKey:@"dateAdded"];
-                NSTimeInterval age = date ? -date.timeIntervalSinceNow : DBL_MAX;
-                NSString *icon = nil, *tip = nil;
-                if (age < 10 * 60) { icon = @"Realised1.tif"; tip = NSLocalizedString(@"Acquired within the last 10 minutes", nil); }
-                else if (age < 60 * 60) { icon = @"Realised2.tif"; tip = NSLocalizedString(@"Acquired within the last hour", nil); }
-                else if (age < 4 * 60 * 60) { icon = @"Realised3.tif"; tip = NSLocalizedString(@"Acquired within the last 4 hours", nil); }
-                else if (age < 24 * 60 * 60 && [date compare:[[NSCalendar currentCalendar] startOfDayForDate:NSDate.date]] != NSOrderedAscending)
-                { icon = @"Realised4.tif"; tip = NSLocalizedString(@"Acquired today", nil); }
-                if (!icon && added && -added.timeIntervalSinceNow < 60)
-                { icon = @"Receiving.tif"; tip = NSLocalizedString(@"Added within the last 60 seconds", nil); }
-                cell.imageView.image = icon ? [NSImage imageNamed:icon] : nil;
-                cell.imageView.toolTip = distant ? cell.toolTip : tip;
-            }
-            else if (study && [identifier isEqualToString:@"reportURL"] && [[item valueForKey:@"reportURL"] length])
-            {
-                static NSImage *localReportIcon = nil, *webReportIcon = nil;
-                static dispatch_once_t once;
-                dispatch_once(&once, ^{
-                    localReportIcon = [[NSImage imageNamed:@"Report.icns"] copy];
-                    localReportIcon.size = NSMakeSize(16, 16);
-                    UTType *downloadType = [UTType typeWithFilenameExtension:@"download"] ?: UTTypeData;
-                    webReportIcon = [[[NSWorkspace sharedWorkspace] iconForContentType:downloadType] copy];
-                    if (!webReportIcon) webReportIcon = [localReportIcon retain];
-                    webReportIcon.size = NSMakeSize(16, 16);
-                });
-                NSString *url = [item valueForKey:@"reportURL"];
-                BOOL webLink = [_database isLocal] && ([url hasPrefix:@"http://"] || [url hasPrefix:@"https://"]);
-                cell.imageView.image = webLink ? webReportIcon : localReportIcon;
-            }
+            if( [[tableColumn identifier] isEqualToString:@"lockedStudy"])
+                [cell setTransparent: YES];
+            
+            [cell setFont: [NSFont boldSystemFontOfSize: [self fontSize: @"dbSeriesFont"]]];
         }
-    }
-    @catch (NSException *exception) { N2LogExceptionWithStackTrace(exception); }
-    cell.needsLayout = YES;
-}
-
-- (NSView *)outlineView:(NSOutlineView *)outline viewForTableColumn:(NSTableColumn *)column item:(id)item
-{
-    if (outline != databaseOutline) return nil;
-    NSString *identifier = [@"DatabaseResult." stringByAppendingString:column.identifier];
-    HorosDatabaseOutlineCellView *cell = [outline makeViewWithIdentifier:identifier owner:self];
-    if (!cell)
-    {
-        cell = [[[HorosDatabaseOutlineCellView alloc] initWithFrame:NSMakeRect(0, 0, column.width, outline.rowHeight) columnIdentifier:column.identifier] autorelease];
-        cell.identifier = identifier;
-    }
-    [self configureDatabaseOutlineCell:cell column:column item:item];
-    return cell;
-}
-
-- (void)databaseOutlineControlChanged:(NSControl *)sender
-{
-    NSInteger row = [databaseOutline rowForView:sender], columnIndex = [databaseOutline columnForView:sender];
-    if (row < 0 || columnIndex < 0) return;
-    id item = [[[databaseOutline itemAtRow:row] retain] autorelease];
-    NSTableColumn *column = databaseOutline.tableColumns[columnIndex];
-    if (![self canEditDatabaseOutlineItem:item column:column.identifier]) return;
-    NSNumber *value = [sender isKindOfClass:NSPopUpButton.class] ? @([(NSPopUpButton *)sender indexOfSelectedItem]) : @([(NSButton *)sender state] == NSControlStateValueOn);
-    if (![self.window makeFirstResponder:databaseOutline]) return;
-    row = [databaseOutline rowForItem:item];
-    if (row < 0) return;
-    if (![databaseOutline isRowSelected:row])
-        [databaseOutline selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
-    [self outlineView:databaseOutline setObjectValue:value forTableColumn:column byItem:item];
-}
-
-- (BOOL)control:(NSControl *)control textShouldBeginEditing:(NSText *)fieldEditor
-{
-    NSInteger row = [databaseOutline rowForView:control];
-    if (row < 0) return YES;
-    id item = [databaseOutline itemAtRow:row];
-    NSString *identifier = control.identifier;
-    if (![identifier hasPrefix:@"comment"] || ![self canEditDatabaseOutlineItem:item column:identifier]) return NO;
-    if (![databaseOutline isRowSelected:row])
-        [databaseOutline selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
-    [_databaseOutlineEditingItem release];
-    _databaseOutlineEditingItem = [item retain];
-    [_databaseOutlineEditingField release];
-    _databaseOutlineEditingField = [(NSTextField *)control retain];
-    [_databaseOutlineEditingColumn release];
-    _databaseOutlineEditingColumn = [identifier copy];
-    [_databaseOutlineEditingValue release];
-    _databaseOutlineEditingValue = [[control stringValue] copy];
-    DatabaseIsEdited = YES;
-    return YES;
-}
-
-- (void)controlTextDidEndEditing:(NSNotification *)notification
-{
-    NSTextField *field = notification.object;
-    if (field != _databaseOutlineEditingField || !_databaseOutlineEditingItem ||
-        ![field.identifier isEqualToString:_databaseOutlineEditingColumn]) return;
-    id item = [[_databaseOutlineEditingItem retain] autorelease];
-    NSString *identifier = [[_databaseOutlineEditingColumn retain] autorelease];
-    NSString *value = [[field.stringValue copy] autorelease];
-    BOOL changed = ![value isEqualToString:_databaseOutlineEditingValue];
-    BOOL cancelled = [notification.userInfo[@"NSTextMovement"] integerValue] == NSCancelTextMovement;
-    if (cancelled) field.stringValue = _databaseOutlineEditingValue ?: @"";
-    [_databaseOutlineEditingItem release]; _databaseOutlineEditingItem = nil;
-    [_databaseOutlineEditingField release]; _databaseOutlineEditingField = nil;
-    [_databaseOutlineEditingColumn release]; _databaseOutlineEditingColumn = nil;
-    [_databaseOutlineEditingValue release]; _databaseOutlineEditingValue = nil;
-    DatabaseIsEdited = NO;
-    NSInteger row = [databaseOutline rowForItem:item];
-    if (!cancelled && changed && row >= 0 && [databaseOutline isRowSelected:row] &&
-        [self canEditDatabaseOutlineItem:item column:identifier])
-        [self outlineView:databaseOutline setObjectValue:value forTableColumn:[databaseOutline tableColumnWithIdentifier:identifier] byItem:item];
-    else
-        dispatch_async(dispatch_get_main_queue(), ^{ [self refreshVisibleDatabaseOutlineCellsForStudyIDs:nil]; });
-    if (_databaseOutlineRefreshDeferred)
-    {
-        _databaseOutlineRefreshDeferred = NO;
-        _databaseImportRefreshScheduled = YES;
-        [self performSelector:@selector(refreshAfterDatabaseImport) withObject:nil afterDelay:0 inModes:@[NSRunLoopCommonModes]];
-    }
-}
-
-- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)selector
-{
-    if (!_databaseOutlineEditingItem || [databaseOutline rowForView:control] < 0 ||
-        (selector != @selector(insertTab:) && selector != @selector(insertBacktab:))) return NO;
-    id item = [[_databaseOutlineEditingItem retain] autorelease];
-    NSString *identifier = [[_databaseOutlineEditingColumn retain] autorelease];
-    NSInteger direction = selector == @selector(insertTab:) ? 1 : -1;
-    if (![self.window makeFirstResponder:databaseOutline]) return YES;
-    NSInteger row = [databaseOutline rowForItem:item];
-    NSInteger column = [databaseOutline columnWithIdentifier:identifier] + direction;
-    NSArray *columns = databaseOutline.tableColumns;
-    while (row >= 0 && row < databaseOutline.numberOfRows)
-    {
-        if (column < 0) { row--; column = columns.count - 1; continue; }
-        if (column >= (NSInteger)columns.count) { row++; column = 0; continue; }
-        NSTableColumn *next = columns[column];
-        id nextItem = [databaseOutline itemAtRow:row];
-        if (!next.hidden && [next.identifier hasPrefix:@"comment"] && [self canEditDatabaseOutlineItem:nextItem column:next.identifier])
+        [cell setLineBreakMode: NSLineBreakByTruncatingMiddle];
+        
+        // gray "unknown" values
+        
+        if ([cell respondsToSelector:@selector(setTextColor:)])
         {
-            if (![databaseOutline isRowSelected:row])
-                [databaseOutline selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
-            [databaseOutline scrollRowToVisible:row];
-            [databaseOutline editColumn:column row:row withEvent:nil select:YES];
-            return YES;
+            BOOL gray = NO;
+            if ([[item valueForKey:@"type"] isEqualToString:@"Series"])                                                                                                                         // only Series
+                if ([[tableColumn identifier] isEqualToString:@"name"] || [[tableColumn identifier] isEqualToString:@"studyName"] || [[tableColumn identifier] isEqualToString:@"modality"])    // only name & description & modality
+                {
+                    id value = nil;
+                    BOOL accessed = NO;
+                    
+                    if ([[item valueForKey:@"type"] isEqualToString:@"Series"] && [[tableColumn identifier] isEqualToString:@"studyName"])
+                    {
+                        value = [item valueForKey:@"seriesDescription"];
+                        accessed = YES;
+                    }
+                    
+                    if (!accessed)
+                        value = [item valueForKey:[tableColumn identifier]];
+                    
+                    if (!value || ([value isKindOfClass:[NSString class]] && [(NSString*)value length] == 0))
+                        gray = YES;
+                }
+            [cell setTextColor: gray? [NSColor disabledControlTextColor] : [NSColor controlTextColor]];
         }
-        column += direction;
     }
-    if (direction > 0) [self.window selectNextKeyView:databaseOutline];
-    else [self.window selectPreviousKeyView:databaseOutline];
-    return YES;
+    @catch (NSException * e)
+    {
+        N2LogExceptionWithStackTrace(e);
+    }
+    
 }
 
 - (void)tableView:(NSTableView *)tableView mouseDownInHeaderOfTableColumn:(NSTableColumn *)tableColumn
@@ -7863,18 +7541,6 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
     if (parentRow >= 0 && [outlineView isRowSelected:parentRow])
         return nil; // A selected study already includes its selected series.
     return [self filePromiseForDatabaseObjects:@[item] asJPEG:(NSApp.currentEvent.modifierFlags & NSEventModifierFlagOption) != 0];
-}
-
-- (void)outlineView:(NSOutlineView *)outlineView draggingSession:(NSDraggingSession *)session willBeginAtPoint:(NSPoint)screenPoint forItems:(NSArray *)draggedItems
-{
-    if (outlineView == databaseOutline)
-        [databaseOutline freezeRowDragPreviewsForSession:session];
-}
-
-- (void)outlineView:(NSOutlineView *)outlineView draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)screenPoint operation:(NSDragOperation)operation
-{
-    if (outlineView == databaseOutline)
-        [databaseOutline clearRowDragPreviewsForSession:session];
 }
 
 - (id<NSPasteboardWriting>)filePromiseForDatabaseObjects:(NSArray *)items
@@ -8728,8 +8394,26 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
 
 - (BOOL)outlineView:(NSOutlineView *)outlineView shouldEditTableColumn:(NSTableColumn *)tableColumn item:(id)item
 {
-    return outlineView == databaseOutline && [[tableColumn identifier] hasPrefix:@"comment"] &&
-        [self canEditDatabaseOutlineItem:item column:[tableColumn identifier]];
+    if ([self.database isReadOnly])
+        return NO;
+    
+    if( [[tableColumn identifier] isEqualToString:@"comment"] || [[tableColumn identifier] isEqualToString:@"comment2"] || [[tableColumn identifier] isEqualToString:@"comment3"] || [[tableColumn identifier] isEqualToString:@"comment4"])
+    {
+        DatabaseIsEdited = YES;
+        return YES;
+    }
+    else
+    {
+        DatabaseIsEdited = NO;
+        return NO;
+    }
+}
+
+- (BOOL)outlineView:(NSOutlineView *)outlineView shouldTrackCell:(NSCell *)cell forTableColumn:(NSTableColumn *)tableColumn item:(id)item {
+    if ([self.database isReadOnly])
+        return NO;
+    
+    return YES;
 }
 
 - (IBAction) displayImagesOfSeries: (id) sender
@@ -10580,6 +10264,9 @@ constrainSplitPosition:(CGFloat)proposedPosition
         NSRect leftFrame = [left frame];
         NSRect rightFrame = [right frame];
         
+        if (![left isHidden] && ![sender isSubviewCollapsed:left])
+            leftFrame.size.width = MIN(MAX(HorosDatabaseSidebarMinimumWidth, leftFrame.size.width),
+                                       HorosDatabaseSidebarMaximumWidth(sender));
         leftFrame.size.height = splitFrame.size.height;
         [left setFrame:leftFrame];
         
@@ -10792,6 +10479,12 @@ constrainSplitPosition:(CGFloat)proposedPosition
     NSView* left = [[splitDrawer subviews] objectAtIndex:0];
     BOOL shouldExpand = [left isHidden] || [splitDrawer isSubviewCollapsed:[[splitDrawer subviews] objectAtIndex:0]];
     
+    if (shouldExpand && NSWidth(left.frame) < HorosDatabaseSidebarMinimumWidth)
+    {
+        NSRect frame = left.frame;
+        frame.size.width = HorosDatabaseSidebarMinimumWidth;
+        left.frame = frame;
+    }
     [left setHidden:!shouldExpand];
     
     [splitDrawer resizeSubviewsWithOldSize:splitDrawer.bounds.size];
@@ -10806,7 +10499,7 @@ constrainSplitPosition:(CGFloat)proposedPosition
         return oMatrix.cellSize.width;
     
     if (sender == splitDrawer)
-        return MINIMUMSIZEFORCOMPARATIVEDRAWER;
+        return MIN(HorosDatabaseSidebarMinimumWidth, HorosDatabaseSidebarMaximumWidth(sender));
     
     if (sender == splitAlbums)
     {
@@ -10840,7 +10533,7 @@ constrainSplitPosition:(CGFloat)proposedPosition
         return [sender bounds].size.height- (2*[oMatrix cellSize].height);
     
     if (sender == splitDrawer)
-        return 192;
+        return MIN(proposedMax, HorosDatabaseSidebarMaximumWidth(sender));
     
     if (sender == splitComparative)
     {
@@ -11589,112 +11282,6 @@ constrainSplitPosition:(CGFloat)proposedPosition
 #pragma mark Albums TableView functions
 
 //NSTableView delegate and datasource
-- (void)ensureAlbumSidebarCountCache
-{
-    if (!_albumSidebarCounts) _albumSidebarCounts = [[NSMutableDictionary alloc] init];
-    if (_albumSidebarCountDatabase != _database || _albumSidebarCountContext != _database.managedObjectContext)
-    {
-        [_albumSidebarCounts removeAllObjects];
-        [_albumSidebarCountDatabase release]; _albumSidebarCountDatabase = [_database retain];
-        [_albumSidebarCountContext release]; _albumSidebarCountContext = [_database.managedObjectContext retain];
-    }
-}
-
-- (void)scheduleAlbumSidebarCountRefresh
-{
-    if (_albumSidebarCountRefreshScheduled || _computingNumberOfStudiesForAlbums || !_database) return;
-    _albumSidebarCountRefreshScheduled = YES;
-    [self performSelector:@selector(refreshAlbumSidebarCountsIfNeeded) withObject:nil afterDelay:1 inModes:@[NSRunLoopCommonModes]];
-}
-
-- (void)refreshAlbumSidebarCountsIfNeeded
-{
-    _albumSidebarCountRefreshScheduled = NO;
-    if (!_computingNumberOfStudiesForAlbums && _database) [self refreshAlbums];
-}
-
-- (void)publishAlbumSidebarCount:(NSString *)count albumID:(NSManagedObjectID * _Nullable)albumID database:(DicomDatabase *)database context:(NSManagedObjectContext *)context
-{
-    if (!database || !context) return;
-    NSDictionary *update = @{@"database": database, @"context": context, @"key": albumID ?: (id)@"Database", @"count": count ?: @"#"};
-    [self performSelectorOnMainThread:@selector(applyAlbumSidebarCountUpdate:) withObject:update waitUntilDone:NO modes:@[NSRunLoopCommonModes]];
-}
-
-- (void)applyAlbumSidebarCountUpdate:(NSDictionary *)update
-{
-    if (update[@"database"] != _database || update[@"context"] != _database.managedObjectContext) return;
-    [self ensureAlbumSidebarCountCache];
-    id key = update[@"key"];
-    if ([_albumSidebarCounts[key] isEqual:update[@"count"]]) return;
-    _albumSidebarCounts[key] = update[@"count"];
-    NSRange rows = [albumTable rowsInRect:albumTable.visibleRect];
-    if (rows.location == NSNotFound) return;
-    NSArray *albums = self.albumArray;
-    NSUInteger end = MIN(NSMaxRange(rows), albums.count);
-    for (NSUInteger row = rows.location; row < end; row++)
-    {
-        id album = albums[row];
-        id rowKey = [album isKindOfClass:DicomAlbum.class] ? (id)[(DicomAlbum *)album objectID] : @"Database";
-        if (![key isEqual:rowKey]) continue;
-        HorosSidebarCellView *cell = [albumTable viewAtColumn:0 row:row makeIfNecessary:NO];
-        if ([cell isKindOfClass:HorosSidebarCellView.class]) [self configureAlbumSidebarCell:cell row:row];
-    }
-}
-
-- (void)configureAlbumSidebarCell:(HorosSidebarCellView *)cell row:(NSInteger)row
-{
-    NSArray *albums = self.albumArray;
-    if (row < 0 || row >= (NSInteger)albums.count) return;
-    [self ensureAlbumSidebarCountCache];
-    id album = albums[row];
-    BOOL smart = [[album valueForKey:@"smartAlbum"] boolValue];
-    NSString *icon = [_database isLocal] ? (smart ? @"small_smartAlbum.tif" : @"small_album.tif") :
-        (smart ? @"small_sharedSmartAlbum.tif" : @"small_sharedAlbum.tif");
-    NSString *name = [album valueForKey:@"name"] ?: @"";
-    BOOL collection = [album isKindOfClass:DicomAlbum.class] && [(DicomAlbum *)album isSeriesCollection];
-    cell.objectValue = album;
-    cell.textField.stringValue = collection ? [name stringByAppendingString:@" (Series Collection)"] : name;
-    cell.textField.font = row == 0 ? [NSFont boldSystemFontOfSize:[self fontSize:@"dbAlbumFont"]] : [NSFont systemFontOfSize:[self fontSize:@"dbAlbumFont"]];
-    cell.countField.font = cell.textField.font;
-    cell.imageView.image = [NSImage imageNamed:icon];
-    cell.maximumImageSize = 16;
-    id key = [album isKindOfClass:DicomAlbum.class] ? (id)[(DicomAlbum *)album objectID] : @"Database";
-    NSString *count = _albumSidebarCounts[key];
-    cell.countField.stringValue = count ?: @"#";
-    if (!count) [self scheduleAlbumSidebarCountRefresh];
-    cell.toolTip = cell.textField.stringValue;
-    cell.textField.toolTip = cell.toolTip;
-    cell.countField.toolTip = cell.countField.stringValue;
-    cell.imageView.toolTip = nil;
-    [cell updateSelectionColors];
-    cell.needsLayout = YES;
-}
-
-- (NSView *)albumSidebarViewForTable:(NSTableView *)table column:(NSTableColumn *)column row:(NSInteger)row
-{
-    if (table != albumTable || row < 0 || row >= (NSInteger)self.albumArray.count) return nil;
-    HorosSidebarCellView *cell = [table makeViewWithIdentifier:@"BrowserAlbum" owner:self];
-    if (!cell)
-    {
-        cell = [[[HorosSidebarCellView alloc] initWithFrame:NSMakeRect(0, 0, column.width, table.rowHeight)] autorelease];
-        cell.identifier = @"BrowserAlbum";
-    }
-    [self configureAlbumSidebarCell:cell row:row];
-    return cell;
-}
-
-- (void)refreshAlbumSidebarViews
-{
-    NSRange rows = [albumTable rowsInRect:albumTable.visibleRect];
-    if (rows.location == NSNotFound) return;
-    NSUInteger end = MIN(NSMaxRange(rows), (NSUInteger)albumTable.numberOfRows);
-    for (NSUInteger row = rows.location; row < end; row++)
-    {
-        HorosSidebarCellView *cell = [albumTable viewAtColumn:0 row:row makeIfNecessary:NO];
-        if ([cell isKindOfClass:HorosSidebarCellView.class]) [self configureAlbumSidebarCell:cell row:row];
-    }
-}
-
 - (NSInteger)numberOfRowsInTableView: (NSTableView *)aTableView
 {
     if ([aTableView isEqual:albumTable] && _database)
@@ -11715,61 +11302,97 @@ constrainSplitPosition:(CGFloat)proposedPosition
     return nil;
 }
 
-- (void)configureComparativeHistoryCell:(HorosComparativeHistoryCellView *)cell row:(NSInteger)row
+- (void)tableView:(NSTableView *)aTableView willDisplayCell:(NSButtonCell*)aCell forTableColumn:(NSTableColumn *)aTableColumn row:(NSInteger)rowIndex
 {
-    NSString *name = @"", *modality = @"", *dateText = @"", *imageCountText = @"";
-    BOOL local = NO, distant = NO;
     @try
     {
-        if (_database && row >= 0 && row < (NSInteger)comparativeStudies.count)
+        if ([aTableView isEqual:albumTable])
         {
-            id study = comparativeStudies[row];
-            local = [study isKindOfClass:DicomStudy.class];
-            distant = [study isDistant];
-            name = [study studyName] ?: @"";
-            modality = [study modality] ?: @"";
-            NSDate *date = [study date];
-            if (date) dateText = [[NSUserDefaults dateFormatter] stringFromDate:date] ?: @"";
-            imageCountText = N2LocalizedSingularPluralCount(abs([[study numberOfImages] intValue]), NSLocalizedString(@"image", nil), NSLocalizedString(@"images", nil));
+            NSFont *txtFont;
+            PrettyCell *cell = (PrettyCell*) aCell;
+            
+            if( rowIndex == 0) txtFont = [NSFont boldSystemFontOfSize: [self fontSize: @"dbAlbumFont"]];
+            else txtFont = [NSFont systemFontOfSize: [self fontSize: @"dbAlbumFont"]];
+            
+            [cell setFont:txtFont];
+            
+            NSArray* albumArray = self.albumArray;
+            
+            if (albumArray.count > rowIndex && [[[albumArray objectAtIndex:rowIndex] valueForKey:@"smartAlbum"] boolValue])
+                if (![_database isLocal])
+                    [cell setImage:[NSImage imageNamed:@"small_sharedSmartAlbum.tif"]];
+                else [cell setImage:[NSImage imageNamed:@"small_smartAlbum.tif"]];
+                else
+                    if (![_database isLocal])
+                        [cell setImage:[NSImage imageNamed:@"small_sharedAlbum.tif"]];
+                    else [cell setImage:[NSImage imageNamed:@"small_album.tif"]];
+            
+            [cell setTitle:nil];
+            if (rowIndex >= 0 && rowIndex < albumArray.count)
+            {
+                id album = [albumArray objectAtIndex:rowIndex];
+                NSString *name = [album valueForKey:@"name"];
+                [cell setTitle:[album isKindOfClass:[DicomAlbum class]] && [album isSeriesCollection]
+                    ? [name stringByAppendingString:@" (Series Collection)"] : name];
+            }
+            
+            NSString *noOfStudies = nil;
+            @synchronized (_albumNoOfStudiesCache)
+            {
+                if (_albumNoOfStudiesCache == nil ||
+                    rowIndex >= [_albumNoOfStudiesCache count] ||
+                    [[_albumNoOfStudiesCache objectAtIndex: rowIndex] isEqualToString:@""])
+                {
+                    if( _computingNumberOfStudiesForAlbums == NO)
+                        [self refreshAlbums];
+                    noOfStudies = @"#";
+                }
+                else
+                    noOfStudies = [[[_albumNoOfStudiesCache objectAtIndex: rowIndex] copy] autorelease];
+            }
+            
+            [cell setRightText:noOfStudies];
         }
+        
+        if ([aTableView isEqual: comparativeTable])
+        {
+            ComparativeCell *cell = (ComparativeCell*) aCell;
+            
+            if (rowIndex >= 0 && rowIndex < comparativeStudies.count && _database)
+            {
+                NSFont *txtFont;
+                BOOL local = NO;
+                
+                id study = [comparativeStudies objectAtIndex: rowIndex];
+                
+                if( [study isKindOfClass: [DicomStudy class]])
+                    local = YES;
+                
+                if( local) txtFont = [NSFont boldSystemFontOfSize: [self fontSize: @"dbComparativeFont"]];
+                else txtFont = [NSFont fontWithName: DISTANTSTUDYFONT size: [self fontSize: @"dbComparativeFont"]];
+                
+                [cell setFont:txtFont];
+                cell.title = @"DUMMY"; // avoid NIL values here
+                
+                cell.leftTextFirstLine = [study studyName];
+                cell.rightTextFirstLine = [study modality];
+                cell.leftTextSecondLine = [[NSUserDefaults dateFormatter] stringFromDate: [study date]];
+                cell.rightTextSecondLine = N2LocalizedSingularPluralCount(abs([[study numberOfImages] intValue]), NSLocalizedString(@"image", nil), NSLocalizedString(@"images", nil));
+            }
+            else
+            {
+                cell.title = @"";
+                cell.leftTextFirstLine = @"";
+                cell.rightTextFirstLine = @"";
+                cell.leftTextSecondLine = @"";
+                cell.rightTextSecondLine =@"";
+            }
+        }
+        
+        
     }
-    @catch (NSException *exception)
-    {
-        N2LogException(exception);
-        name = modality = dateText = imageCountText = @"";
-        local = distant = NO;
-    }
-    CGFloat size = [self fontSize:@"dbComparativeFont"];
-    NSFont *font = local ? [NSFont boldSystemFontOfSize:size] : [NSFont fontWithName:DISTANTSTUDYFONT size:size];
-    font = font ?: [NSFont systemFontOfSize:size];
-    [cell configureWithStudyName:name modality:modality dateText:dateText imageCountText:imageCountText font:font
-              horizontalHistory:gHorizontalHistory lineSpacing:[self fontSize:@"comparativeLineSpace"]];
-    cell.toolTip = distant ? NSLocalizedString(@"Double-Click to retrieve", nil) : nil;
-    for (NSTextField *field in @[cell.textField, cell.dateField, cell.modalityField, cell.imageCountField]) field.toolTip = cell.toolTip;
-}
-
-- (NSView *)comparativeHistoryViewForTable:(NSTableView *)table column:(NSTableColumn *)column row:(NSInteger)row
-{
-    if (table != comparativeTable || !_database || row < 0 || row >= (NSInteger)comparativeStudies.count) return nil;
-    HorosComparativeHistoryCellView *cell = [table makeViewWithIdentifier:@"BrowserComparativeHistory" owner:self];
-    if (!cell)
-    {
-        cell = [[[HorosComparativeHistoryCellView alloc] initWithFrame:NSMakeRect(0, 0, column.width, table.rowHeight)] autorelease];
-        cell.identifier = @"BrowserComparativeHistory";
-    }
-    [self configureComparativeHistoryCell:cell row:row];
-    return cell;
-}
-
-- (void)refreshComparativeHistoryViews
-{
-    NSRange rows = [comparativeTable rowsInRect:comparativeTable.visibleRect];
-    if (rows.location == NSNotFound) return;
-    NSUInteger end = MIN(NSMaxRange(rows), MIN((NSUInteger)comparativeTable.numberOfRows, comparativeStudies.count));
-    for (NSUInteger row = rows.location; row < end; row++)
-    {
-        HorosComparativeHistoryCellView *cell = [comparativeTable viewAtColumn:0 row:row makeIfNecessary:NO];
-        if ([cell isKindOfClass:HorosComparativeHistoryCellView.class]) [self configureComparativeHistoryCell:cell row:row];
+    @catch (NSException *exception) {
+        N2LogException( exception);
     }
 }
 
@@ -11952,6 +11575,17 @@ constrainSplitPosition:(CGFloat)proposedPosition
     }
     
     return NSDragOperationNone;
+}
+
+- (NSString *)tableView:(NSTableView *)tv toolTipForCell:(NSCell *)cell rect:(NSRectPointer)rect tableColumn:(NSTableColumn *)tc row:(NSInteger)row mouseLocation:(NSPoint)mouseLocation
+{
+    if( tv == comparativeTable)
+    {
+        if( [[comparativeStudies objectAtIndex: row] isDistant])
+            return NSLocalizedString( @"Double-Click to retrieve", nil);
+    }
+    
+    return nil;
 }
 
 -(NSString*)databaseAlbumSortDescriptorsPlistPath {
@@ -12225,9 +11859,7 @@ constrainSplitPosition:(CGFloat)proposedPosition
 {
     [self checkIfLocalStudyHasMoreOrSameNumberOfImagesOfADistantStudy: nil];
     
-    NSInteger row = comparativeTable.selectedRow;
-    if (row < 0 || row >= (NSInteger)comparativeStudies.count) return;
-    id study = [comparativeStudies objectAtIndex:row];
+    id study = [comparativeStudies objectAtIndex: comparativeTable.selectedRow];
     
     if( study)
     {
@@ -13062,8 +12694,6 @@ static BOOL HorosIsStaleTemporaryLocalDatabaseSource(NSDictionary *source)
     [[[databaseOutline tableColumnWithIdentifier: @"dateOfBirth"] dataCell] setFormatter:[NSUserDefaults dateFormatter]];
     [[[databaseOutline tableColumnWithIdentifier: @"reportURL"] dataCell] setFormatter:[NSUserDefaults dateFormatter]];
     [[[databaseOutline tableColumnWithIdentifier: @"noFiles"] dataCell] setFormatter: decimalNumberFormatter];
-    [self refreshVisibleDatabaseOutlineCellsForStudyIDs:nil];
-    [self refreshComparativeHistoryViews];
 }
 
 + (NSString*) DateTimeWithSecondsFormat:(NSDate*) t
@@ -13345,6 +12975,9 @@ static BOOL HorosIsStaleTemporaryLocalDatabaseSource(NSDictionary *source)
             [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(previewMatrixScrollViewFrameDidChange:) name:NSViewFrameDidChangeNotification object:thumbnailsScrollView];
             [self previewMatrixScrollViewFrameDidChange:nil];
             
+            NSTableColumn		*tableColumn = nil;
+            NSPopUpButtonCell	*buttonCell = nil;
+            
             // thumbnails : no background color
             [thumbnailsScrollView setDrawsBackground:NO];
             [[thumbnailsScrollView contentView] setDrawsBackground:NO];
@@ -13375,17 +13008,31 @@ static BOOL HorosIsStaleTemporaryLocalDatabaseSource(NSDictionary *source)
             
             [self addHelpMenu];
             
-            _albumSidebarDelegate = [[HorosAlbumSidebarDelegate alloc] initWithBrowser:self];
-            [albumTable setDelegate:_albumSidebarDelegate];
-            [albumTable reloadData];
+            ImageAndTextCell *cell = [[[ImageAndTextCell alloc] init] autorelease];
+            [cell setEditable:YES];
+            [[albumTable tableColumnWithIdentifier:@"Source"] setDataCell:cell];
+            [albumTable setDelegate:self];
             [albumTable registerForDraggedTypes:BrowserController.DatabaseObjectXIDsPasteboardTypes];
 
             
             statesArray = [[NSArray arrayWithObjects:NSLocalizedString(@"empty", nil), NSLocalizedString(@"unread", nil), NSLocalizedString(@"reviewed", nil), NSLocalizedString(@"dictated", nil), NSLocalizedString(@"validated", nil), nil] retain];
             
             
+            ImageAndTextCell *cellName = [[[ImageAndTextCell alloc] init] autorelease];
+            [[databaseOutline tableColumnWithIdentifier:@"name"] setDataCell:cellName];
+            
+            ImageAndTextCell *cellReport = [[[ImageAndTextCell alloc] init] autorelease];
+            [[databaseOutline tableColumnWithIdentifier:@"reportURL"] setDataCell:cellReport];
+            
             // Set International dates for columns
             [self setDBDate];
+            
+            tableColumn = [databaseOutline tableColumnWithIdentifier: @"stateText"];
+            buttonCell = [[[NSPopUpButtonCell alloc] initTextCell: @"" pullsDown:NO] autorelease];
+            [buttonCell setEditable: YES];
+            [buttonCell setBordered: NO];
+            [buttonCell addItemsWithTitles: statesArray];
+            [tableColumn setDataCell:buttonCell];
             
             if( [[NSUserDefaults standardUserDefaults] objectForKey: @"databaseColumns2"])
                 [databaseOutline restoreColumnState: [[NSUserDefaults standardUserDefaults] objectForKey: @"databaseColumns2"]];
@@ -13433,6 +13080,17 @@ static BOOL HorosIsStaleTemporaryLocalDatabaseSource(NSDictionary *source)
             [splitViewHorz restoreDefault: @"SplitHorz2"];
             [splitComparative restoreDefault: @"SplitComparative"];
             [splitViewVert restoreDefault: @"SplitVert2"];
+
+            // The nib starts with a collapsed sidebar; establish flexible widths after restoring it.
+            for (NSBox *section in splitAlbums.subviews)
+                for (NSView *view in section.contentView.subviews)
+                    if ([view isKindOfClass:NSScrollView.class])
+                    {
+                        NSRect frame = view.frame;
+                        frame.size.width = MAX(0, NSWidth(section.contentView.bounds) + 2);
+                        view.frame = frame;
+                        view.autoresizingMask |= NSViewWidthSizable;
+                    }
             
             if( gHorizontalHistory)
             {
@@ -13456,13 +13114,10 @@ static BOOL HorosIsStaleTemporaryLocalDatabaseSource(NSDictionary *source)
             }
             
             
-            _comparativeHistoryDelegate = [[HorosComparativeHistoryDelegate alloc] initWithBrowser:self];
-            [comparativeTable setDelegate:_comparativeHistoryDelegate];
-            comparativeTable.gridStyleMask = NSTableViewSolidHorizontalGridLineMask;
-            comparativeTable.gridColor = NSColor.separatorColor;
-            [comparativeTable setTarget:self];
+            [[albumTable tableColumnWithIdentifier:@"Source"] setDataCell: [[[PrettyCell alloc] init] autorelease]];
+            
+            [[comparativeTable tableColumnWithIdentifier:@"Cell"] setDataCell: [[[ComparativeCell alloc] init] autorelease]];
             [comparativeTable setDoubleAction: @selector(doubleClickComparativeStudy:)];
-            [comparativeTable reloadData];
             
             [self initContextualMenus];
             
@@ -13618,30 +13273,6 @@ static BOOL HorosIsStaleTemporaryLocalDatabaseSource(NSDictionary *source)
 
 -(void)dealloc
 {
-    if (comparativeTable.delegate == _comparativeHistoryDelegate) comparativeTable.delegate = nil;
-    [_comparativeHistoryDelegate release];
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refreshAlbumSidebarCountsIfNeeded) object:nil];
-    if (albumTable.delegate == _albumSidebarDelegate) albumTable.delegate = nil;
-    [_albumSidebarDelegate release];
-    [_albumSidebarCounts release];
-    [_albumSidebarCountDatabase release];
-    [_albumSidebarCountContext release];
-    if (_databaseOutlineCacheContext)
-        [[NSNotificationCenter defaultCenter] removeObserver:self name:NSManagedObjectContextDidSaveNotification object:_databaseOutlineCacheContext];
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(loadPendingDatabaseOutlineValues) object:nil];
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(retryDatabaseOutlineValues) object:nil];
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(databaseOutlineNeedsPresentationUpdate:) object:databaseOutline];
-    [_databaseOutlineCacheQueue cancelAllOperations];
-    [_databaseOutlineCacheQueue release];
-    [_databaseOutlineDerivedCache release];
-    [_databaseOutlinePendingIDs release];
-    [_databaseOutlineInFlightIDs release];
-    [_databaseOutlineCacheDatabase release];
-    [_databaseOutlineCacheContext release];
-    [_databaseOutlineEditingItem release];
-    [_databaseOutlineEditingField release];
-    [_databaseOutlineEditingColumn release];
-    [_databaseOutlineEditingValue release];
     [_originalOutlineStudies release];
     [_databaseAgeDisplayCache release];
     [self cancelPendingDatabaseImportRefresh];

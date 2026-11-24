@@ -148,16 +148,11 @@
 }
 
 -(void)willDisplayCell:(PrettyCell*)cell {    
-    // Compatibility for callers outside the view-based browser sidebar.
-    cell.image = [self sidebarImage];
-    if ([self usesBoldSidebarFont]) cell.font = [NSFont boldSystemFontOfSize:cell.font.pointSize];
+    // Do not gray out nodes without a reliable reachability check.
+    
+    if( [_dictionary valueForKey: @"icon"] && [NSImage imageNamed:[_dictionary valueForKey:@"icon"]])
+        cell.image = [NSImage imageNamed:[_dictionary valueForKey:@"icon"]];
 }
-
--(NSImage*)sidebarImage {
-    id icon = [_dictionary valueForKey:@"icon"];
-    return [icon isKindOfClass:NSString.class] ? [NSImage imageNamed:icon] : nil;
-}
--(BOOL)usesBoldSidebarFont { return NO; }
 
 @end
 
@@ -183,25 +178,30 @@
     return [[NSFileManager defaultManager] fileExistsAtPath:self.location];
 }
 
--(NSImage*)sidebarImage {
+-(void)willDisplayCell:(PrettyCell*)cell {    
+    [super willDisplayCell:cell];
+
     BOOL isDir;
     if (![[NSFileManager defaultManager] fileExistsAtPath:self.location isDirectory:&isDir]) {
-        return [NSImage imageNamed:@"away.tif"];
+        cell.image = [NSImage imageNamed:@"away.tif"];
+        return;
     }
     
     if (!isDir) {
-        return [NSImage imageNamed:@"FileIcon.tif"];
+        cell.image = [NSImage imageNamed:@"FileIcon.tif"];
+        return;
     }
     
     if( [_dictionary valueForKey: @"icon"] && [NSImage imageNamed:[_dictionary valueForKey:@"icon"]])
     {
-        return [NSImage imageNamed:[_dictionary valueForKey:@"icon"]];
+        cell.image = [NSImage imageNamed:[_dictionary valueForKey:@"icon"]];
+        return;
     }
     
     
-    NSImage* im = [[[[NSWorkspace sharedWorkspace] iconForFile:self.location] copy] autorelease];
+    NSImage* im = [[NSWorkspace sharedWorkspace] iconForFile:self.location];
     im.size = [im sizeByScalingProportionallyToSize:NSMakeSize(16,16)];
-    return im;
+    cell.image = im;
 }
 
 @end
@@ -233,13 +233,16 @@
 	return *address;
 }
 
--(NSImage*)sidebarImage {
+-(void)willDisplayCell:(PrettyCell*)cell {    
+    [super willDisplayCell:cell];
+    
     if( [_dictionary valueForKey: @"icon"] && [NSImage imageNamed:[_dictionary valueForKey:@"icon"]])
     {
-        return [NSImage imageNamed:[_dictionary valueForKey:@"icon"]];
+        cell.image = [NSImage imageNamed:[_dictionary valueForKey:@"icon"]];
+        return;
     }
     
-    return [NSImage imageNamed:@"Network.tif"];
+    cell.image = [NSImage imageNamed:@"Network.tif"];
 }
 
 @end
@@ -325,12 +328,15 @@
     return NO;
 }
 
--(NSImage*)sidebarImage {
+-(void)willDisplayCell:(PrettyCell*)cell {
+    [super willDisplayCell:cell];
+
     NSString* iconName = [_dictionary objectForKey:@"icon"];
     NSImage* baseImage = [iconName isKindOfClass:[NSString class]] ? [NSImage imageNamed:iconName] : nil;
     if (!baseImage) baseImage = [NSImage imageNamed:@"Network.tif"];
     if (![self hasStoredPairing]) {
-        return baseImage;
+        cell.image = baseImage;
+        return;
     }
 
     NSImage* badgedImage = [[[NSImage alloc] initWithSize:NSMakeSize(32, 32)] autorelease];
@@ -349,7 +355,7 @@
     [check setLineWidth:1.8];
     [check stroke];
     [badgedImage unlockFocus];
-    return badgedImage;
+    cell.image = badgedImage;
 }
 
 -(BOOL)isEqualToDataNodeIdentifier:(PhoneVolumeRenderNodeIdentifier*)dni {
@@ -376,13 +382,16 @@
     return [[[[self class] alloc] initWithLocation:location port:port aetitle:aetitle description:description dictionary:dictionary] autorelease];
 }
 
--(NSImage*)sidebarImage {
+-(void)willDisplayCell:(PrettyCell*)cell {
+    [super willDisplayCell:cell];
+    
     if( [_dictionary valueForKey: @"icon"] && [NSImage imageNamed:[_dictionary valueForKey:@"icon"]])
     {
-        return [NSImage imageNamed:[_dictionary valueForKey:@"icon"]];
+        cell.image = [NSImage imageNamed:[_dictionary valueForKey:@"icon"]];
+        return;
     }
     
-    return [NSImage imageNamed:@"DICOMDestination.tif"];
+    cell.image = [NSImage imageNamed:@"DICOMDestination.tif"];
 }
 
 -(BOOL)isEqualToDataNodeIdentifier:(DicomNodeIdentifier*)dni {

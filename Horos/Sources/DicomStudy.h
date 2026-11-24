@@ -81,7 +81,6 @@
 @property(nonatomic, retain) NSData* windowsState;
 @property(nonatomic, retain) NSSet* albums;
 @property(nonatomic, retain) NSSet* series;
-@property(nonatomic, readonly) NSString* albumsNames;
 
 + (NSRecursiveLock*) dbModifyLock;
 + (NSString*) soundex: (NSString*) s;

@@ -1079,6 +1079,69 @@ available, and close/reopen a viewer during preparation. Check that the latest
 depth wins, surface geometry stays unchanged, and the UI remains responsive.
 Capture the request, uncached and cached `METALPERF` totals for comparison.
 
+### Registration scoring efficiency
+
+Registration keeps the same samples, metric definitions, optimizer steps and
+Double-precision NMI arithmetic. NMI histograms now use job-owned reusable CPU
+scratch arrays and, for batches of at least four histograms, up to eight joined
+workers. Only histogram reads and independent score calculations run in parallel;
+overlap penalties, support weighting and optimizer decisions stay on the job's
+worker. No worker accesses DCMPix, Core Data or renderer state. GPU completion
+still precedes CPU scoring, and all scorers join before buffer reuse.
+
+MIND rounds each voxel's agreement exactly as before, then combines the integer
+agreement, valid-descriptor and overlap contributions within each SIMD group.
+One lane updates the global counters, retaining the existing 64-bit carry-word
+sum. Invalid and padded lanes contribute zero without bypassing the collective.
+Candidate tiles are separately padded to complete threadgroups, so an odd volume
+depth cannot put different candidates into one reduction. Intensity/gradient NMI
+histogram contributions are unchanged.
+
+The existing opt-in performance trace now includes `registration.directional.cpu_score`,
+`registration.batch.cpu_score` and `registration.support.cpu_score`, measured after
+GPU completion. These are wall-clock scoring intervals, not summed CPU-core time.
+`registration.optimize.total` covers the worker's complete search, including GPU
+work, waits and CPU scoring; it excludes prior image loading/volume preparation,
+dispatch-queue delay and final main-thread display updates. Cancelled jobs use
+`registration.cancelled.total` instead. Labels contain no patient identifiers and
+logging remains off unless `HorosMetalPerformanceLogging` is enabled.
+
+Non-build checks compare the real serial/parallel Swift scorer bit-for-bit with
+the previous formula, exercise scratch reuse, model odd-depth/partial-candidate
+dispatch coverage and integer reductions across 32-bit carries, and check the
+actual submission/readback paths against the Swift SDK. No app build or GPU
+runtime comparison was performed; Metal syntax validation requires the optional
+Metal Toolchain, which is not installed on this machine. Recheck whole-volume
+CT/MR, slab-to-slab and slab-to-volume registration, multi-series support, and
+cancellation/overlay replacement. Compare final alignment and scores before
+interpreting timing differences as a speedup.
+
+### Avoid restarting completed registration polish
+
+Both NMI and MIND use the same optimizer stages. Each Nelder-Mead stage now
+memoizes only exact parameter bit patterns within that stage, avoiding repeat
+GPU scoring without reusing scores across objectives, sampling strides or pyramid
+levels. The simplex decisions, step sizes and iteration budgets are unchanged.
+
+The optimizers report convergence separately from exhausting their iteration/pass
+budgets. Optional MR-slab continuation is skipped only after a converged dense
+simplex followed by converged dense descent that changed neither the transform nor
+the score. Sparse convergence cannot suppress dense continuation. Searches that
+reach their budget or continue improving retain the existing extra polish. Every
+pyramid level still runs. This removes redundant restarts, not a general early
+exit merely because an overlay looks aligned.
+
+Opt-in `REGPERF` output reports each simplex/descent stage's time, actual candidate
+evaluation count, score gain, transform movement and stop reason, without patient
+identifiers. These per-stage totals include GPU work, waits and CPU calculations;
+they are not GPU-only measurements. Logging retains the existing launch option.
+
+Non-build synthetic checks execute the actual outer search and all three local
+optimizers. Cached and uncached searches are compared across constant, quadratic,
+level-dependent and invalid-overlap objectives; full-level traversal, sparse/dense
+continuation, iteration exhaustion and cancellation are covered. Clinical NMI/MIND
+alignment and end-to-end speed still require testing in the normal app build.
+
 ### Timing and remaining sequence
 
 Optional timing now covers cold pipeline compilation, database preview drawing,

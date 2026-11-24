@@ -58,10 +58,16 @@ cxxfs=( $OTHER_CPLUSPLUSFLAGS )
 # submodule without carrying local patches to third-party code.
 cfs+=( -Wno-comma )
 
+# Keep the upstream XML implementation unmodified; scope its raw-move diagnostic
+# suppression to this dependency rather than weakening Horos' warning policy.
+cxxfs+=( -Wno-nontrivial-memcall )
+
 args+=(-Wno-dev)
 args+=(-DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET")
 args+=(-DCMAKE_OSX_ARCHITECTURES="$archs")
 args+=(-DDCMTK_ENABLE_MANPAGES=OFF)
+# macOS deprecates readdir_r. Select DCMTK's existing readdir implementation.
+args+=(-DHAVE_READDIR_R:BOOL=OFF)
 args+=(-DCMAKE_POLICY_VERSION_MINIMUM=3.5)
 
 args+=(-DCMAKE_INSTALL_PREFIX="$install_dir")

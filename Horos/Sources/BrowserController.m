@@ -1747,6 +1747,8 @@ static NSConditionLock *threadLock = nil;
         [lastROIsImagesSelectedFiles release]; lastROIsImagesSelectedFiles = nil;
         [lastKeyImagesSelectedFiles release]; lastKeyImagesSelectedFiles = nil;
 
+        // Independent imports do not advance this database's cache timestamp.
+        [self invalidateSamePatientStudyGroupCache];
         [self invalidateSmartAlbumFetch];
         if (!_pendingImportedStudyIDs) _pendingImportedStudyIDs = [[NSMutableSet alloc] init];
         for (DicomImage *image in [notification.userInfo objectForKey:OsirixAddToDBNotificationImagesArray]) {

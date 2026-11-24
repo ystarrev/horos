@@ -28,6 +28,148 @@ private enum RegistrationSearchMode {
     case refinement
 }
 
+// Called by one registration worker; each parallel lane owns its scratch arrays.
+private final class RegistrationHistogramScorer {
+    struct Score {
+        let overlapCount: Int
+        let similarity: Double?
+    }
+
+    private struct Readback: @unchecked Sendable {
+        let histogram: UnsafePointer<UInt32>
+        let scores: UnsafeMutablePointer<Score>
+    }
+
+    private final class Workspace: @unchecked Sendable {
+        let bins: Int
+        var smoothedHistogram: [Double]
+        var baseMarginal: [Double]
+        var overlayMarginal: [Double]
+        let kernel = [1.0, 2.0, 1.0, 2.0, 4.0, 2.0, 1.0, 2.0, 1.0]
+
+        init(bins: Int) {
+            self.bins = bins
+            smoothedHistogram = [Double](repeating: 0, count: bins * bins)
+            baseMarginal = [Double](repeating: 0, count: bins)
+            overlayMarginal = [Double](repeating: 0, count: bins)
+        }
+
+        func score(histogram: UnsafePointer<UInt32>) -> Score {
+            var overlapCount = 0
+            for index in 0..<(bins * bins) {
+                overlapCount += Int(histogram[index])
+            }
+            return Score(
+                overlapCount: overlapCount,
+                similarity: overlapCount > 0 ? smoothedNormalizedMutualInformation(histogram: histogram) : nil
+            )
+        }
+
+        private func smoothedNormalizedMutualInformation(histogram: UnsafePointer<UInt32>) -> Double? {
+            for overlayBin in 0..<bins {
+                for baseBin in 0..<bins {
+                    var smoothedCount: Double = 0
+                    var weightTotal: Double = 0
+                    var kernelIndex = 0
+                    for overlayOffset in -1...1 {
+                        for baseOffset in -1...1 {
+                            let neighborOverlayBin = overlayBin + overlayOffset
+                            let neighborBaseBin = baseBin + baseOffset
+                            let weight = kernel[kernelIndex]
+                            kernelIndex += 1
+                            guard neighborOverlayBin >= 0,
+                                  neighborOverlayBin < bins,
+                                  neighborBaseBin >= 0,
+                                  neighborBaseBin < bins else {
+                                continue
+                            }
+                            let neighborIndex = neighborOverlayBin * bins + neighborBaseBin
+                            smoothedCount += Double(histogram[neighborIndex]) * weight
+                            weightTotal += weight
+                        }
+                    }
+                    let index = overlayBin * bins + baseBin
+                    smoothedHistogram[index] = smoothedCount / max(weightTotal, 1)
+                }
+            }
+
+            let smoothedTotal = smoothedHistogram.reduce(0, +)
+            guard smoothedTotal > 0 else { return nil }
+            for index in 0..<bins {
+                baseMarginal[index] = 0
+                overlayMarginal[index] = 0
+            }
+            var jointEntropy: Double = 0
+            for overlayBin in 0..<bins {
+                for baseBin in 0..<bins {
+                    let index = overlayBin * bins + baseBin
+                    let count = smoothedHistogram[index]
+                    if count <= 0 { continue }
+                    let probability = count / smoothedTotal
+                    baseMarginal[baseBin] += probability
+                    overlayMarginal[overlayBin] += probability
+                    jointEntropy -= probability * log(probability)
+                }
+            }
+            guard jointEntropy > 0 else { return nil }
+
+            var baseEntropy: Double = 0
+            var overlayEntropy: Double = 0
+            for probability in baseMarginal where probability > 0 {
+                baseEntropy -= probability * log(probability)
+            }
+            for probability in overlayMarginal where probability > 0 {
+                overlayEntropy -= probability * log(probability)
+            }
+            return (baseEntropy + overlayEntropy) / jointEntropy
+        }
+    }
+
+    private let bins: Int
+    private let maximumWorkerCount: Int
+    private var workspaces: [Workspace] = []
+
+    init(bins: Int, maximumWorkerCount: Int = min(ProcessInfo.processInfo.activeProcessorCount, 8)) {
+        precondition(bins > 0)
+        self.bins = bins
+        self.maximumWorkerCount = max(maximumWorkerCount, 1)
+    }
+
+    func scores(histogram: UnsafePointer<UInt32>, count: Int) -> [Score] {
+        guard count > 0 else { return [] }
+        let workerCount = count >= 4 ? min(count, maximumWorkerCount) : 1
+        while workspaces.count < workerCount {
+            workspaces.append(Workspace(bins: bins))
+        }
+        let workspaces = self.workspaces
+        let entryCount = bins * bins
+        let storage = UnsafeMutablePointer<Score>.allocate(capacity: count)
+        storage.initialize(repeating: Score(overlapCount: 0, similarity: nil), count: count)
+        defer {
+            storage.deinitialize(count: count)
+            storage.deallocate()
+        }
+        // No concurrent Array mutations or CPU/GPU overlap: readback is complete,
+        // and concurrentPerform joins all scorers before the job reuses its buffer.
+        let readback = Readback(histogram: histogram, scores: storage)
+        if workerCount == 1 {
+            for index in 0..<count {
+                storage[index] = workspaces[0].score(histogram: histogram.advanced(by: index * entryCount))
+            }
+        } else {
+            DispatchQueue.concurrentPerform(iterations: workerCount) { workerIndex in
+                let workspace = workspaces[workerIndex]
+                for index in stride(from: workerIndex, to: count, by: workerCount) {
+                    readback.scores[index] = workspace.score(
+                        histogram: readback.histogram.advanced(by: index * entryCount)
+                    )
+                }
+            }
+        }
+        return Array(UnsafeBufferPointer(start: storage, count: count))
+    }
+}
+
 struct MetalViewerRegistrationWorldTransform {
     let movingToFixedWorld: simd_float4x4
 
@@ -186,6 +328,7 @@ private final class RegistrationJob: @unchecked Sendable {
     // its results are consumed before reuse. Cancellation never clears them.
     private var workingBuffers: [WorkingBufferSlot: MTLBuffer] = [:]
     private var gpuResources: RegistrationGPUResources?
+    let histogramScorer = RegistrationHistogramScorer(bins: registrationHistogramBins)
 
     init(
         device: MTLDevice,
@@ -402,6 +545,23 @@ private struct MRSequenceSignature {
 private struct RigidTransformState {
     var translationWorld: SIMD3<Float>
     var rotationRadians: SIMD3<Float>
+}
+
+private func registrationCanSkipRepeatedPolish(
+    simplexConverged: Bool,
+    descent: (state: RigidTransformState, metric: Float, converged: Bool),
+    startingAt state: RigidTransformState,
+    startingMetric: Float,
+    samplingStride: SIMD3<Int>
+) -> Bool {
+    // Sparse sampling or an exhausted iteration budget is not proof of convergence.
+    // Only skip restarting a converged fine search when dense descent changed nothing.
+    simplexConverged && descent.converged
+        && samplingStride == SIMD3<Int>(repeating: 1)
+        && startingMetric.isFinite && startingMetric < Float.greatestFiniteMagnitude / 2
+        && descent.metric == startingMetric
+        && descent.state.translationWorld == state.translationWorld
+        && descent.state.rotationRadians == state.rotationRadians
 }
 
 private struct ParameterVector {
@@ -801,6 +961,15 @@ private struct MetalViewerROIWindowRequest {
     let completion: (MetalViewerWindowLevel?) -> Void
 }
 
+struct MetalViewerROIWindowSelectionState: Equatable {
+    let image: ObjectIdentifier?
+    let overlayImage: ObjectIdentifier?
+    let fileRevision: SwiftDICOMFileRevision?
+    let displayMode: MetalViewerDisplayMode
+    let target: UInt32
+    let sampling: [SIMD4<Float>]
+}
+
 // One slot owns every mutable allocation used by a submitted render frame.
 // Only the main thread touches a slot, and only after GPU feedback can it be reused.
 final class MetalViewerRenderFrame {
@@ -1165,6 +1334,42 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
 
     var isOverlayWindowLevelActive: Bool {
         activeWindowLevelTarget == .overlay
+    }
+
+    var roiWindowSelectionState: MetalViewerROIWindowSelectionState {
+        var sampling = [SIMD4<Float>(zoomScale, panOffset.x, panOffset.y, stackRotationRadians),
+                        SIMD4<Float>(stackDisplayAspectRatio(), 0, 0, 0)]
+        if displayMode.isMPRLike {
+            sampling += [mprRotation.vector, SIMD4(mprPlaneVoxel, 0),
+                         SIMD4(mprAxialTilt.x, mprAxialTilt.y, mprCoronalTilt.x, mprCoronalTilt.y),
+                         SIMD4(mprSagittalTilt.x, mprSagittalTilt.y, Float(mprPreviewWidthFraction), 0),
+                         SIMD4(mprAxialTiltPivot.x, mprAxialTiltPivot.y, 0, 0),
+                         SIMD4(mprCoronalTiltPivot.x, mprCoronalTiltPivot.y, 0, 0),
+                         SIMD4(mprSagittalTiltPivot.x, mprSagittalTiltPivot.y, 0, 0),
+                         SIMD4(Float(baseVolumeDimensions.x), Float(baseVolumeDimensions.y), Float(baseVolumeDimensions.z), 0),
+                         fixedVoxelToWorld.columns.0, fixedVoxelToWorld.columns.1,
+                         fixedVoxelToWorld.columns.2, fixedVoxelToWorld.columns.3]
+            for plane in [MetalMPRPlane.axial, .coronal, .sagittal] {
+                let pan = mpr3DPanOffsets[plane] ?? .zero
+                sampling.append(SIMD4(pan.x, pan.y, 0, 0))
+            }
+        }
+        if isOverlayWindowLevelActive {
+            sampling += [SIMD4(overlayTranslationWorld, 0), SIMD4(overlayRotationRadians, 0),
+                         SIMD4(movingRotationCenterWorld, 0),
+                         fixedVoxelToWorld.columns.0, fixedVoxelToWorld.columns.1,
+                         fixedVoxelToWorld.columns.2, fixedVoxelToWorld.columns.3,
+                         movingWorldToVoxel.columns.0, movingWorldToVoxel.columns.1,
+                         movingWorldToVoxel.columns.2, movingWorldToVoxel.columns.3]
+        }
+        return MetalViewerROIWindowSelectionState(
+            image: currentPix.map(ObjectIdentifier.init),
+            overlayImage: isOverlayWindowLevelActive ? overlayPixList.first.map(ObjectIdentifier.init) : nil,
+            fileRevision: currentSlicePixels?.fileRevision,
+            displayMode: displayMode,
+            target: isOverlayWindowLevelActive ? 2 : 1,
+            sampling: sampling
+        )
     }
 
     var activeTransferFunctionState: MetalViewerTransferFunctionState {
@@ -1866,6 +2071,12 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         }
     }
 
+    func prepareROIWindowSelection() {
+        guard displayMode == .stack2D, requestedSliceIndex != nil else { return }
+        // Keep the visible slice, not the last wheel request still being decoded.
+        cancelPendingSliceLoads()
+    }
+
     func captureROIWindow(in view: MTKView, selection: CGRect, completion: @escaping (MetalViewerWindowLevel?) -> Void) {
         cancelROIWindowCapture()
         guard let pixelRect = MetalViewerROIWindow.pixelRect(selection: selection, bounds: view.bounds,
@@ -1899,7 +2110,10 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         let regionHeight = Int(region.height)
         let bytesPerRow = (regionWidth * MemoryLayout<Float>.stride + 255) & ~255
         guard request.drawableSize == view.drawableSize,
-              regionWidth > 0, regionHeight > 0 else { request.completion(nil); return }
+              regionWidth > 0, regionHeight > 0 else {
+            request.completion(nil)
+            return
+        }
 
         // A one-shot scalar pass uses exactly the display's sampling and transforms,
         // but bypasses WL/WW, CLUTs and annotations. Read back only the selected area.
@@ -5747,6 +5961,13 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             defer { job.releaseWorkingBuffers() }
             guard let self, job.isCancelled == false else { return }
+            let optimizationStartedAt = MetalPerformanceTrace.begin()
+            defer {
+                MetalPerformanceTrace.end(
+                    job.isCancelled ? "registration.cancelled.total" : "registration.optimize.total",
+                    since: optimizationStartedAt
+                )
+            }
             let result = self.optimizeOverlayTransform(
                 startingAt: initialGuesses,
                 supplementalInitialGuesses: supplementalInitialGuesses,
@@ -6373,6 +6594,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         }
         var best = seeded.state
         var bestMetric = seeded.metric
+        var finalPolishConverged = false
 
         for (levelOrdinal, levelIndex) in levelIndices.enumerated() {
             guard job.isCancelled == false else { return (best, bestMetric) }
@@ -6405,6 +6627,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                     : rigidSteps
             }
 
+            var lastSimplexConverged = false
             for (stepIndex, step) in stepsForLevel.enumerated() {
                 guard job.isCancelled == false else { return (best, bestMetric) }
                 let result = optimizeLevelWithNelderMead(
@@ -6425,6 +6648,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                 )
                 best = result.state
                 bestMetric = result.metric
+                lastSimplexConverged = result.converged
 
                 let totalStageCount: Int
                 let completedStagesBeforeLevel: Int
@@ -6454,6 +6678,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
             }
 
             let usesFastSlabRefinement = samplingMode == .fast && slabAwareRegistration
+            let beforeRefinement = best
             if ctToCTRegistration || usesFastSlabRefinement {
                 let refinementSamplingStride = samplingMode == .fast && isFinalFullResolutionLevel
                     ? SIMD3<Int>(repeating: 1)
@@ -6469,6 +6694,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                         job: job
                     )
                 }
+                let beforeRefinementMetric = bestMetric
                 let refinement = batchedDescentRefinement(
                     startingAt: best,
                     startingMetric: bestMetric,
@@ -6482,6 +6708,15 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                 )
                 best = refinement.state
                 bestMetric = refinement.metric
+                if isFinalFullResolutionLevel {
+                    finalPolishConverged = registrationCanSkipRepeatedPolish(
+                        simplexConverged: lastSimplexConverged,
+                        descent: refinement,
+                        startingAt: beforeRefinement,
+                        startingMetric: beforeRefinementMetric,
+                        samplingStride: searchSamplingStride
+                    )
+                }
                 publishRegistrationUpdate(
                     state: best,
                     inProgress: true,
@@ -6491,6 +6726,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                     generation: job.generation
                 )
             } else {
+                let beforeRefinementMetric = bestMetric
                 let refinement = smoothDescentRefinement(
                     startingAt: best,
                     startingMetric: bestMetric,
@@ -6503,6 +6739,15 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                 )
                 best = refinement.state
                 bestMetric = refinement.metric
+                if isFinalFullResolutionLevel {
+                    finalPolishConverged = registrationCanSkipRepeatedPolish(
+                        simplexConverged: lastSimplexConverged,
+                        descent: refinement,
+                        startingAt: beforeRefinement,
+                        startingMetric: beforeRefinementMetric,
+                        samplingStride: searchSamplingStride
+                    )
+                }
                 publishRegistrationUpdate(
                     state: best,
                     inProgress: true,
@@ -6516,6 +6761,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
 
         if slabAwareRegistration,
            ctToCTRegistration == false,
+           finalPolishConverged == false,
            let finalLevel = levelPairs.last {
             // Repeating registration from the displayed transform used to
             // improve some limited-coverage MR pairs because it restarted the
@@ -6556,6 +6802,8 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                     bestMetric = simplexResult.metric
                 }
 
+                let beforeDescent = best
+                let beforeDescentMetric = bestMetric
                 let descentResult = smoothDescentRefinement(
                     startingAt: best,
                     startingMetric: bestMetric,
@@ -6591,7 +6839,14 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                 let meaningfulMetricImprovement = metricImprovement >= 0.00005
                 let meaningfulTransformChange = translationChange >= 0.05
                     || rotationChangeDegrees >= 0.02
-                if meaningfulMetricImprovement == false
+                let locallyConverged = registrationCanSkipRepeatedPolish(
+                    simplexConverged: simplexResult.converged,
+                    descent: descentResult,
+                    startingAt: beforeDescent,
+                    startingMetric: beforeDescentMetric,
+                    samplingStride: exactSamplingStride
+                )
+                if locallyConverged || meaningfulMetricImprovement == false
                     || meaningfulTransformChange == false {
                     break
                 }
@@ -6744,8 +6999,8 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         totalSteps: Int,
         samplingStride: SIMD3<Int>,
         speculativelyBatchCandidates: Bool
-    ) -> (state: RigidTransformState, metric: Float) {
-        guard job.isCancelled == false else { return (initialState, .greatestFiniteMagnitude) }
+    ) -> (state: RigidTransformState, metric: Float, converged: Bool) {
+        guard job.isCancelled == false else { return (initialState, .greatestFiniteMagnitude, false) }
         struct Vertex {
             var parameters: ParameterVector
             var metric: Float
@@ -6755,6 +7010,9 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         let gamma: Float = 2
         let rho: Float = 0.5
         let sigma: Float = 0.5
+        let stageStartedAt = MetalPerformanceTrace.begin()
+        var metricCache: [[UInt32]: Float] = [:]
+        var evaluationCount = 0
 
         let parameterScales = ParameterVector(
             translationMM,
@@ -6785,16 +7043,26 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                 }
             }
 
-            let uniqueMetrics = metricValues(
-                for: uniqueParameters.map { state(for: $0) },
-                level: level,
-                levelIndex: levelIndex,
-                totalLevels: totalLevels,
-                useBoneOnly: useBoneOnly,
-                samplingStride: samplingStride,
-                job: job
-            )
-            return uniqueIndexByCandidate.map { uniqueMetrics[$0] }
+            // A stage has one fixed objective. Reuse only exact parameter bits,
+            // never scores from another resolution, sampling stride or metric.
+            let keys = uniqueParameters.map { $0.values.map(\.bitPattern) }
+            let missing = uniqueParameters.indices.filter { metricCache[keys[$0]] == nil }
+            if missing.isEmpty == false {
+                let newMetrics = metricValues(
+                    for: missing.map { state(for: uniqueParameters[$0]) },
+                    level: level,
+                    levelIndex: levelIndex,
+                    totalLevels: totalLevels,
+                    useBoneOnly: useBoneOnly,
+                    samplingStride: samplingStride,
+                    job: job
+                )
+                evaluationCount += missing.count
+                for (index, metric) in zip(missing, newMetrics) {
+                    metricCache[keys[index]] = metric
+                }
+            }
+            return uniqueIndexByCandidate.map { metricCache[keys[$0]] ?? .greatestFiniteMagnitude }
         }
 
         let startParameters = parameters(for: initialState)
@@ -6817,9 +7085,22 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         sortSimplex()
         var bestMetric = simplex[0].metric
         var bestState = state(for: simplex[0].parameters)
+        var converged = false
+        var iterations = 0
+        defer {
+            MetalPerformanceTrace.registrationStage(
+                "simplex", level: levelIndex + 1, since: stageStartedAt,
+                initialMetric: initialSimplexMetrics[0], finalMetric: bestMetric,
+                translationMM: simd_length(bestState.translationWorld - initialState.translationWorld),
+                rotationDegrees: simd_length(bestState.rotationRadians - initialState.rotationRadians) * 180 / .pi,
+                iterations: iterations, evaluations: evaluationCount,
+                converged: converged, cancelled: job.isCancelled
+            )
+        }
 
         for iteration in 0..<maxIterations {
-            guard job.isCancelled == false else { return (bestState, bestMetric) }
+            guard job.isCancelled == false else { return (bestState, bestMetric, false) }
+            iterations = iteration + 1
             sortSimplex()
             bestMetric = simplex[0].metric
             bestState = state(for: simplex[0].parameters)
@@ -6846,15 +7127,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                 if speculativeMetrics.indices.contains(speculativeIndex) {
                     return speculativeMetrics[speculativeIndex]
                 }
-                return metricValue(
-                    for: state(for: parameters),
-                    level: level,
-                    levelIndex: levelIndex,
-                    totalLevels: totalLevels,
-                    useBoneOnly: useBoneOnly,
-                    samplingStride: samplingStride,
-                    job: job
-                )
+                return metrics(for: [parameters])[0]
             }
 
             let reflectedMetric = evaluatedMetric(for: reflected, speculativeIndex: 0)
@@ -6922,12 +7195,13 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
             )
 
             if parameterSpan < Swift.max(translationMM * 0.25, rotationRadians * 0.25) && metricSpan < 0.0001 {
+                converged = true
                 break
             }
         }
 
         sortSimplex()
-        return (state(for: simplex[0].parameters), simplex[0].metric)
+        return (state(for: simplex[0].parameters), simplex[0].metric, converged)
     }
 
     private func smoothDescentRefinement(
@@ -6939,8 +7213,8 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         useBoneOnly: Bool,
         job: RegistrationJob,
         samplingStride: SIMD3<Int>
-    ) -> (state: RigidTransformState, metric: Float) {
-        guard job.isCancelled == false else { return (initialState, initialMetric) }
+    ) -> (state: RigidTransformState, metric: Float, converged: Bool) {
+        guard job.isCancelled == false else { return (initialState, initialMetric, false) }
         let isFinalLevel = levelIndex == totalLevels - 1
         let slabAwareRegistration = baseIsThinSlab || overlayIsThinSlab
         var translationStep: Float
@@ -6967,15 +7241,28 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         var bestMetric = initialMetric
         var bestState = initialState
         var pass = 0
+        var evaluationCount = 0
+        let stageStartedAt = MetalPerformanceTrace.begin()
+        defer {
+            MetalPerformanceTrace.registrationStage(
+                "smooth", level: levelIndex + 1, since: stageStartedAt,
+                initialMetric: initialMetric, finalMetric: bestMetric,
+                translationMM: simd_length(bestState.translationWorld - initialState.translationWorld),
+                rotationDegrees: simd_length(bestState.rotationRadians - initialState.rotationRadians) * 180 / .pi,
+                iterations: pass, evaluations: evaluationCount,
+                converged: translationStep < minTranslationStep && rotationStep < minRotationStep,
+                cancelled: job.isCancelled
+            )
+        }
 
         while pass < maxPasses,
               translationStep >= minTranslationStep || rotationStep >= minRotationStep {
-            guard job.isCancelled == false else { return (bestState, bestMetric) }
+            guard job.isCancelled == false else { return (bestState, bestMetric, false) }
             pass += 1
             var improvedThisPass = false
 
             for dimension in 0..<6 {
-                guard job.isCancelled == false else { return (bestState, bestMetric) }
+                guard job.isCancelled == false else { return (bestState, bestMetric, false) }
                 let step: Float
                 if dimension < 3 {
                     step = translationStep >= minTranslationStep ? translationStep : 0
@@ -7000,6 +7287,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                     samplingStride: samplingStride,
                     job: job
                 )
+                evaluationCount += candidateMetrics.count
 
                 for (candidate, candidateMetric) in zip(candidateParameters, candidateMetrics) {
                     if candidateMetric < bestCandidateMetric {
@@ -7034,7 +7322,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
             )
         }
 
-        return (bestState, bestMetric)
+        return (bestState, bestMetric, translationStep < minTranslationStep && rotationStep < minRotationStep)
     }
 
     private func batchedDescentRefinement(
@@ -7047,8 +7335,8 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         job: RegistrationJob,
         samplingStride: SIMD3<Int>,
         includeCombinedRotationCandidates: Bool = true
-    ) -> (state: RigidTransformState, metric: Float) {
-        guard job.isCancelled == false else { return (initialState, initialMetric) }
+    ) -> (state: RigidTransformState, metric: Float, converged: Bool) {
+        guard job.isCancelled == false else { return (initialState, initialMetric, false) }
         let isFinalLevel = levelIndex == totalLevels - 1
         let slabAwareRegistration = baseIsThinSlab || overlayIsThinSlab
         var translationStep: Float = slabAwareRegistration ? (isFinalLevel ? 0.5 : 1.5) : (isFinalLevel ? 0.8 : 2.0)
@@ -7060,10 +7348,23 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         var bestMetric = initialMetric
         var bestState = initialState
         var pass = 0
+        var evaluationCount = 0
+        let stageStartedAt = MetalPerformanceTrace.begin()
+        defer {
+            MetalPerformanceTrace.registrationStage(
+                "batched", level: levelIndex + 1, since: stageStartedAt,
+                initialMetric: initialMetric, finalMetric: bestMetric,
+                translationMM: simd_length(bestState.translationWorld - initialState.translationWorld),
+                rotationDegrees: simd_length(bestState.rotationRadians - initialState.rotationRadians) * 180 / .pi,
+                iterations: pass, evaluations: evaluationCount,
+                converged: translationStep < minTranslationStep && rotationStep < minRotationStep,
+                cancelled: job.isCancelled
+            )
+        }
 
         while pass < maxPasses,
               translationStep >= minTranslationStep || rotationStep >= minRotationStep {
-            guard job.isCancelled == false else { return (bestState, bestMetric) }
+            guard job.isCancelled == false else { return (bestState, bestMetric, false) }
             pass += 1
             var candidateStates: [RigidTransformState] = []
             candidateStates.reserveCapacity(includeCombinedRotationCandidates ? 38 : 12)
@@ -7133,6 +7434,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                 samplingStride: samplingStride,
                 job: job
             )
+            evaluationCount += candidateMetrics.count
 
             var bestCandidateState = bestState
             var bestCandidateMetric = bestMetric
@@ -7163,7 +7465,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
             )
         }
 
-        return (bestState, bestMetric)
+        return (bestState, bestMetric, translationStep < minTranslationStep && rotationStep < minRotationStep)
     }
 
     private func parameters(for state: RigidTransformState) -> ParameterVector {
@@ -7356,6 +7658,8 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         }
         guard completed, job.isCancelled == false else { return .greatestFiniteMagnitude }
 
+        let scoringStartedAt = MetalPerformanceTrace.begin()
+        defer { MetalPerformanceTrace.end("registration.directional.cpu_score", since: scoringStartedAt) }
         let histogram = histogramBuffer.contents().bindMemory(to: UInt32.self, capacity: histogramEntryCount)
         let metricMode = Int(options.x.rounded())
         let overlapCount: Int
@@ -7367,15 +7671,9 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
             overlapCount = components.overlapCount
             similarity = components.similarity
         } else {
-            var histogramTotal = 0
-            for index in 0..<histogramEntryCount {
-                histogramTotal += Int(histogram[index])
-            }
-            overlapCount = histogramTotal
-            guard let nmi = smoothedNormalizedMutualInformation(
-                histogram: histogram,
-                bins: registrationHistogramBins
-            ) else {
+            let score = job.histogramScorer.scores(histogram: histogram, count: 1)[0]
+            overlapCount = score.overlapCount
+            guard let nmi = score.similarity else {
                 return .greatestFiniteMagnitude
             }
             similarity = nmi
@@ -7634,7 +7932,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         let threadgroups = MTLSize(
             width: (baseSampleGridSize.x + threadsPerGroup.width - 1) / threadsPerGroup.width,
             height: (baseSampleGridSize.y + threadsPerGroup.height - 1) / threadsPerGroup.height,
-            depth: (baseSampleGridSize.z * candidateTileCount + threadsPerGroup.depth - 1) / threadsPerGroup.depth
+            depth: ((baseSampleGridSize.z + threadsPerGroup.depth - 1) / threadsPerGroup.depth) * candidateTileCount
         )
         let completed = job.performCompute(
             pipeline: registrationBatchPipelineState,
@@ -7654,7 +7952,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                 let reverseThreadgroups = MTLSize(
                     width: (overlaySampleGridSize.x + threadsPerGroup.width - 1) / threadsPerGroup.width,
                     height: (overlaySampleGridSize.y + threadsPerGroup.height - 1) / threadsPerGroup.height,
-                    depth: (overlaySampleGridSize.z * candidateTileCount + threadsPerGroup.depth - 1) / threadsPerGroup.depth
+                    depth: ((overlaySampleGridSize.z + threadsPerGroup.depth - 1) / threadsPerGroup.depth) * candidateTileCount
                 )
                 gpu.setTexture(overlayVolumeTexture, index: 0)
                 gpu.setTexture(baseVolumeTexture, index: 1)
@@ -7667,16 +7965,23 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
             return Array(repeating: .greatestFiniteMagnitude, count: states.count)
         }
 
+        let scoringStartedAt = MetalPerformanceTrace.begin()
+        defer { MetalPerformanceTrace.end("registration.batch.cpu_score", since: scoringStartedAt) }
         let histogram = histogramBuffer.contents().bindMemory(
             to: UInt32.self,
             capacity: histogramEntryCount * states.count * (usesBidirectionalMetric ? 2 : 1)
         )
+        let nmiScores = Int(options.x.rounded()) == 4 ? [] : job.histogramScorer.scores(
+            histogram: UnsafePointer(histogram),
+            count: states.count * (usesBidirectionalMetric ? 2 : 1)
+        )
         let metrics = states.enumerated().map { candidateIndex, state -> Float in
             func directionalMetric(
-                histogram candidateHistogram: UnsafePointer<UInt32>,
+                histogramIndex: Int,
                 fixedGridSize: SIMD3<Int>,
                 movingGridSize: SIMD3<Int>
             ) -> Float? {
+                let candidateHistogram = UnsafePointer(histogram.advanced(by: histogramIndex * histogramEntryCount))
                 let metricMode = Int(options.x.rounded())
                 let overlapCount: Int
                 let similarity: Double
@@ -7687,15 +7992,9 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                     overlapCount = components.overlapCount
                     similarity = components.similarity
                 } else {
-                    var histogramTotal = 0
-                    for index in 0..<histogramEntryCount {
-                        histogramTotal += Int(candidateHistogram[index])
-                    }
-                    overlapCount = histogramTotal
-                    guard let nmi = smoothedNormalizedMutualInformation(
-                        histogram: candidateHistogram,
-                        bins: registrationHistogramBins
-                    ) else {
+                    let score = nmiScores[histogramIndex]
+                    overlapCount = score.overlapCount
+                    guard let nmi = score.similarity else {
                         return nil
                     }
                     similarity = nmi
@@ -7716,11 +8015,8 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
 
             var weightedMetric: Float = 0
             if metricWeights.forward > 0 {
-                let forwardHistogram = UnsafePointer(
-                    histogram.advanced(by: candidateIndex * histogramEntryCount)
-                )
                 guard let forwardMetric = directionalMetric(
-                    histogram: forwardHistogram,
+                    histogramIndex: candidateIndex,
                     fixedGridSize: baseSampleGridSize,
                     movingGridSize: overlaySampleGridSize
                 ) else {
@@ -7734,13 +8030,8 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
             }
 
             if metricWeights.reverse > 0 {
-                let reverseHistogramOffset = histogramEntryCount * states.count
-                    + candidateIndex * histogramEntryCount
-                let reverseHistogram = UnsafePointer(
-                    histogram.advanced(by: reverseHistogramOffset)
-                )
                 guard let reverseMetric = directionalMetric(
-                    histogram: reverseHistogram,
+                    histogramIndex: states.count + candidateIndex,
                     fixedGridSize: overlaySampleGridSize,
                     movingGridSize: baseSampleGridSize
                 ) else {
@@ -7856,8 +8147,8 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                 let threadgroups = MTLSize(
                     width: (fixedGridSize.x + threadsPerGroup.width - 1) / threadsPerGroup.width,
                     height: (fixedGridSize.y + threadsPerGroup.height - 1) / threadsPerGroup.height,
-                    depth: (fixedGridSize.z * candidateTileCount + threadsPerGroup.depth - 1)
-                        / threadsPerGroup.depth
+                    depth: ((fixedGridSize.z + threadsPerGroup.depth - 1) / threadsPerGroup.depth)
+                        * candidateTileCount
                 )
                 gpu.setTexture(pair.fixedLevel.texture, index: 0)
                 gpu.setTexture(pair.movingLevel.texture, index: 1)
@@ -7874,11 +8165,16 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
             return pairs.map { _ in Array(repeating: nil, count: states.count) }
         }
 
+        let scoringStartedAt = MetalPerformanceTrace.begin()
+        defer { MetalPerformanceTrace.end("registration.support.cpu_score", since: scoringStartedAt) }
         let histogram = histogramBuffer.contents().bindMemory(
             to: UInt32.self,
             capacity: histogramPassEntryCount * pairs.count
         )
         let metricMode = Int(options.x.rounded())
+        let nmiScores = metricMode == 4 ? [] : job.histogramScorer.scores(
+            histogram: UnsafePointer(histogram), count: states.count * pairs.count
+        )
         return pairs.indices.map { pairIndex in
             states.indices.map { candidateIndex -> Float? in
                 let candidateHistogram = UnsafePointer(
@@ -7898,15 +8194,9 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                     overlapCount = components.overlapCount
                     similarity = components.similarity
                 } else {
-                    var histogramTotal = 0
-                    for index in 0..<histogramEntryCount {
-                        histogramTotal += Int(candidateHistogram[index])
-                    }
-                    overlapCount = histogramTotal
-                    guard let nmi = smoothedNormalizedMutualInformation(
-                        histogram: candidateHistogram,
-                        bins: registrationHistogramBins
-                    ) else {
+                    let score = nmiScores[pairIndex * states.count + candidateIndex]
+                    overlapCount = score.overlapCount
+                    guard let nmi = score.similarity else {
                         return nil
                     }
                     similarity = nmi
@@ -7924,73 +8214,6 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                 return Float(-similarity)
             }
         }
-    }
-
-    private func smoothedNormalizedMutualInformation(histogram: UnsafePointer<UInt32>, bins: Int) -> Double? {
-        let entryCount = bins * bins
-        var smoothedHistogram = [Double](repeating: 0, count: entryCount)
-        let kernel = [1.0, 2.0, 1.0, 2.0, 4.0, 2.0, 1.0, 2.0, 1.0]
-
-        for overlayBin in 0..<bins {
-            for baseBin in 0..<bins {
-                var smoothedCount: Double = 0
-                var weightTotal: Double = 0
-                var kernelIndex = 0
-                for overlayOffset in -1...1 {
-                    for baseOffset in -1...1 {
-                        let neighborOverlayBin = overlayBin + overlayOffset
-                        let neighborBaseBin = baseBin + baseOffset
-                        let weight = kernel[kernelIndex]
-                        kernelIndex += 1
-                        guard neighborOverlayBin >= 0,
-                              neighborOverlayBin < bins,
-                              neighborBaseBin >= 0,
-                              neighborBaseBin < bins else {
-                            continue
-                        }
-
-                        let neighborIndex = neighborOverlayBin * bins + neighborBaseBin
-                        smoothedCount += Double(histogram[neighborIndex]) * weight
-                        weightTotal += weight
-                    }
-                }
-
-                let index = overlayBin * bins + baseBin
-                smoothedHistogram[index] = smoothedCount / max(weightTotal, 1)
-            }
-        }
-
-        let smoothedTotal = smoothedHistogram.reduce(0, +)
-        guard smoothedTotal > 0 else { return nil }
-
-        var baseMarginal = [Double](repeating: 0, count: bins)
-        var overlayMarginal = [Double](repeating: 0, count: bins)
-        var jointEntropy: Double = 0
-
-        for overlayBin in 0..<bins {
-            for baseBin in 0..<bins {
-                let index = overlayBin * bins + baseBin
-                let count = smoothedHistogram[index]
-                if count <= 0 { continue }
-                let probability = count / smoothedTotal
-                baseMarginal[baseBin] += probability
-                overlayMarginal[overlayBin] += probability
-                jointEntropy -= probability * log(probability)
-            }
-        }
-
-        guard jointEntropy > 0 else { return nil }
-
-        var baseEntropy: Double = 0
-        var overlayEntropy: Double = 0
-        for probability in baseMarginal where probability > 0 {
-            baseEntropy -= probability * log(probability)
-        }
-        for probability in overlayMarginal where probability > 0 {
-            overlayEntropy -= probability * log(probability)
-        }
-
-        return (baseEntropy + overlayEntropy) / jointEntropy
     }
 
     private func registrationOverlapPenalty(

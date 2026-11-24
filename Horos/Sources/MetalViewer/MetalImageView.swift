@@ -684,30 +684,16 @@ final class MetalImageView: MTKView {
     private var roiWindowAnchor: CGPoint?
     private var roiWindowRect: CGRect?
     private var roiWindowBounds: CGRect?
+    private var roiWindowImageState: MetalViewerROIWindowSelectionState?
     private var isComputingROIWindow = false
     private var roiWindowOwnsMouseGesture = false
+    private var roiWindowSuppressesScrollContinuation = false
     private let roiWindowHintView = NSGlassEffectView()
     private let roiWindowHintLabel = NSTextField(wrappingLabelWithString: NSLocalizedString(
         "Drag a rectangle to maximize contrast in that area. Press Escape to cancel.", comment: "ROI WL/WW hint"))
     fileprivate var isSelectingROIWindow: Bool { roiWindowCompletion != nil }
 
-    private static let roiWindowCursor: NSCursor = {
-        let image = NSImage(size: NSSize(width: 17, height: 17), flipped: false) { _ in
-            let path = NSBezierPath()
-            path.move(to: NSPoint(x: 8, y: 1))
-            path.line(to: NSPoint(x: 8, y: 15))
-            path.move(to: NSPoint(x: 1, y: 8))
-            path.line(to: NSPoint(x: 15, y: 8))
-            NSColor.black.setStroke()
-            path.lineWidth = 3
-            path.stroke()
-            NSColor.white.setStroke()
-            path.lineWidth = 1
-            path.stroke()
-            return true
-        }
-        return NSCursor(image: image, hotSpot: NSPoint(x: 8, y: 8))
-    }()
+    private static let roiWindowCursor = MetalViewerMouseToolArtwork.openCenterCrosshairCursor
     var patientPointPlacementHandler: ((SIMD3<Double>) -> Void)? {
         didSet { updateMouseToolCursor(modifierFlags: NSEvent.modifierFlags) }
     }
@@ -772,7 +758,7 @@ final class MetalImageView: MTKView {
 
         renderer.stateDidChange = { [weak self] state in
             guard let self else { return }
-            self.cancelROIWindowSelection()
+            self.cancelROIWindowSelectionIfImageChanged()
             // Update the cursor value from the newly committed pixels before
             // publishing any labels for that slice.
             if self.renderer.displayMode == .stack2D, let point = self.mouseAnnotationPoint {
@@ -806,11 +792,16 @@ final class MetalImageView: MTKView {
     func selectROIWindow(completion: @escaping (MetalViewerWindowLevel?) -> Void) {
         cancelROIWindowSelection()
         guard windowLevelInteractionAllowedHandler?() ?? true else { completion(nil); return }
+        renderer.prepareROIWindowSelection()
+        sliceDragAccumulator = 0
+        preciseScrollSliceAccumulator = 0
+        roiWindowSuppressesScrollContinuation = true
         renderer.updateMPRHover(at: nil, in: bounds)
         window?.makeFirstResponder(self)
         roiWindowSelectionID = UUID()
         roiWindowCompletion = completion
         roiWindowBounds = bounds
+        roiWindowImageState = renderer.roiWindowSelectionState
         showROIWindowHint()
         window?.invalidateCursorRects(for: mprPreviewOverlayView)
         updateMouseToolCursor(modifierFlags: NSEvent.modifierFlags)
@@ -822,6 +813,11 @@ final class MetalImageView: MTKView {
         clearROIWindowSelection()
         renderer.cancelROIWindowCapture()
         completion(nil)
+    }
+
+    private func cancelROIWindowSelectionIfImageChanged() {
+        guard let state = roiWindowImageState, state != renderer.roiWindowSelectionState else { return }
+        cancelROIWindowSelection()
     }
 
     private func showROIWindowHint() {
@@ -881,7 +877,9 @@ final class MetalImageView: MTKView {
         }
         isComputingROIWindow = true
         renderer.captureROIWindow(in: self, selection: rect) { [weak self] window in
-            guard let self, self.roiWindowSelectionID == identifier else { return }
+            guard let self else { return }
+            self.cancelROIWindowSelectionIfImageChanged()
+            guard self.roiWindowSelectionID == identifier else { return }
             self.isComputingROIWindow = false
             guard let window, self.windowLevelInteractionAllowedHandler?() ?? true else {
                 self.roiWindowRect = nil
@@ -902,6 +900,7 @@ final class MetalImageView: MTKView {
         roiWindowAnchor = nil
         roiWindowRect = nil
         roiWindowBounds = nil
+        roiWindowImageState = nil
         isComputingROIWindow = false
         mprPreviewOverlayView.needsDisplay = true
         window?.invalidateCursorRects(for: mprPreviewOverlayView)
@@ -1060,7 +1059,7 @@ final class MetalImageView: MTKView {
             return
         }
         if patientPointPlacementHandler != nil {
-            addCursorRect(bounds, cursor: .crosshair)
+            addCursorRect(bounds, cursor: MetalViewerMouseToolArtwork.openCenterCrosshairCursor)
             return
         }
         if studyROIEditingMode == .translate {
@@ -1082,7 +1081,7 @@ final class MetalImageView: MTKView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        cancelROIWindowSelection()
+        guard !consumeROIWindowScrollEvent(event) else { return }
         interactionEventHandler?()
         let point = convert(event.locationInWindow, from: nil)
         mouseAnnotationPoint = point
@@ -1123,8 +1122,25 @@ final class MetalImageView: MTKView {
         updateMouseAnnotationState(from: point)
     }
 
+    private func consumeROIWindowScrollEvent(_ event: NSEvent) -> Bool {
+        if isSelectingROIWindow || roiWindowOwnsMouseGesture {
+            roiWindowSuppressesScrollContinuation = true
+            preciseScrollSliceAccumulator = 0
+            return true
+        }
+        guard roiWindowSuppressesScrollContinuation else { return false }
+        // A completed ROI does not turn the tail of an existing gesture into paging.
+        // Phase-less wheels and a fresh trackpad gesture resume immediately.
+        if event.momentumPhase.isEmpty, event.phase.isEmpty || event.phase.contains(.began) {
+            roiWindowSuppressesScrollContinuation = false
+            return false
+        }
+        preciseScrollSliceAccumulator = 0
+        return true
+    }
+
     override func magnify(with event: NSEvent) {
-        cancelROIWindowSelection()
+        guard !isSelectingROIWindow, !roiWindowOwnsMouseGesture else { return }
         interactionEventHandler?()
         activateHandler?()
         window?.makeFirstResponder(self)
@@ -1158,15 +1174,17 @@ final class MetalImageView: MTKView {
     }
 
     private func beginMouseInteraction(with event: NSEvent, button: MetalViewerMouseButton) {
+        // Activation can notify observers; claim the drag before any can cancel selection.
+        roiWindowOwnsMouseGesture = isSelectingROIWindow
         interactionEventHandler?()
         activateHandler?()
         window?.makeFirstResponder(self)
         dragAnchor = convert(event.locationInWindow, from: nil)
         activeMouseButton = button
-        if isSelectingROIWindow {
+        if roiWindowOwnsMouseGesture {
             roiWindowHintView.isHidden = true
-            roiWindowOwnsMouseGesture = true
             guard button == .left else { cancelROIWindowSelection(); return }
+            guard isSelectingROIWindow else { return }
             if !isComputingROIWindow {
                 roiWindowAnchor = dragAnchor
                 roiWindowRect = nil
@@ -2789,7 +2807,7 @@ final class MetalImageView: MTKView {
         }
         if patientPointPlacementHandler != nil {
             resetMPRLineCursor()
-            NSCursor.crosshair.set()
+            MetalViewerMouseToolArtwork.openCenterCrosshairCursor.set()
             return
         }
         if renderer.displayMode == .mpr3D,
@@ -2805,7 +2823,7 @@ final class MetalImageView: MTKView {
            studyROIEditingMode == .createSphere,
            renderer.mprROIWorldPoint(at: point, in: bounds) != nil {
             resetMPRLineCursor()
-            NSCursor.crosshair.set()
+            MetalViewerMouseToolArtwork.openCenterCrosshairCursor.set()
             return
         }
 

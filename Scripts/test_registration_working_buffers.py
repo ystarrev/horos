@@ -25,7 +25,7 @@ class RegistrationWorkingBufferTests(unittest.TestCase):
         self.assertIn("let job = RegistrationJob(\n            device: deviceRef,", run)
         self.assertLess(run.index("let job = RegistrationJob("), run.index("DispatchQueue.global"))
         self.assertEqual(SOURCE.count("let job = RegistrationJob("), 1)
-        self.assertEqual(SOURCE.count("DispatchQueue.global"), 1)
+        self.assertEqual(run.count("DispatchQueue.global"), 1)
 
     def test_growth_reuses_capacity_without_replacing_a_valid_buffer_on_failure(self):
         allocate = method("func workingBuffer(", JOB)
@@ -104,6 +104,9 @@ class RegistrationWorkingBufferTests(unittest.TestCase):
         self.assertIn("histogramPassLength * (usesBidirectionalMetric ? 2 : 1)", primary)
         self.assertIn("gpu.setBuffer(histogramBuffer, offset: histogramPassLength, index: 1)", primary)
         self.assertIn("histogramEntryCount * states.count * (usesBidirectionalMetric ? 2 : 1)", primary)
+        self.assertIn("histogramIndex: candidateIndex", primary)
+        self.assertIn("histogramIndex: states.count + candidateIndex", primary)
+        self.assertIn("histogram.advanced(by: histogramIndex * histogramEntryCount)", primary)
         support = method("private func registrationSupportMetricValues(")
         self.assertIn("offset: pairIndex * histogramPassEntryCount * MemoryLayout<UInt32>.stride", support)
         self.assertIn("capacity: histogramPassEntryCount * pairs.count", support)

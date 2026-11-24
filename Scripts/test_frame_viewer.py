@@ -124,7 +124,7 @@ class FrameViewerChecks(unittest.TestCase):
         self.assertIn("didSet { updateMouseToolCursor(modifierFlags: NSEvent.modifierFlags) }", view)
         cursor = view.split("private func updatePointerCursor(\n", 1)[1]
         self.assertIn("if patientPointPlacementHandler != nil", cursor)
-        self.assertIn("NSCursor.crosshair.set()", cursor)
+        self.assertIn("MetalViewerMouseToolArtwork.openCenterCrosshairCursor.set()", cursor)
         viewer = (ROOT / "Horos/Sources/FrameViewer/FrameViewerWindowController.swift").read_text()
         placement = viewer.split("@objc private func togglePlacement()", 1)[1].split("@objc private func goToTarget", 1)[0]
         self.assertIn("next.electrodes[index].isVisible = true", placement)

@@ -88,6 +88,8 @@ enum MetalViewerMouseToolArtwork {
         }
     )
 
+    static let openCenterCrosshairCursor = makeCursor(symbolName: nil, isPrecision: true)
+
     static func image(for tool: MetalViewerMouseTool) -> NSImage {
         images[tool] ?? NSImage(size: NSSize(width: 24, height: 24))
     }
@@ -124,24 +126,89 @@ enum MetalViewerMouseToolArtwork {
     }
 
     private static func makeCursor(for tool: MetalViewerMouseTool) -> NSCursor {
-        let canvasSize = NSSize(width: 32, height: 32)
-        let icon = image(for: tool)
-        let cursorImage = NSImage(size: canvasSize, flipped: false) { _ in
+        let symbolName: String
+        switch tool {
+        case .windowLevel: symbolName = "circle.lefthalf.filled"
+        case .pan: symbolName = "arrow.up.and.down.and.arrow.left.and.right"
+        case .zoom: symbolName = "magnifyingglass"
+        case .rotate: symbolName = "arrow.clockwise"
+        case .scroll: symbolName = "arrow.up.arrow.down"
+        case .measure: symbolName = "ruler"
+        case .tumourSeed: symbolName = "target"
+        case .roiAnchor: symbolName = "plus"
+        case .deleteROIAnchor: symbolName = "minus"
+        }
+        let isPrecision = [.measure, .tumourSeed, .roiAnchor, .deleteROIAnchor].contains(tool)
+        return makeCursor(symbolName: symbolName, isPrecision: isPrecision)
+    }
+
+    private static func makeCursor(symbolName: String?, isPrecision: Bool) -> NSCursor {
+        let pointerSize = isPrecision ? NSSize(width: 17, height: 17) : NSSize(width: 13, height: 18)
+        let hotSpot = isPrecision ? NSPoint(x: 8.5, y: 8.5) : NSPoint(x: 1.5, y: 1.5)
+        let symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
+        let symbol = symbolName.flatMap {
+            NSImage(systemSymbolName: $0, accessibilityDescription: nil)?.withSymbolConfiguration(symbolConfiguration)
+        }
+        let symbolBounds = NSRect(x: pointerSize.width + 2, y: 12, width: 10, height: 10)
+        let canvasSize = symbol == nil ? pointerSize : NSSize(width: symbolBounds.maxX + 2, height: 24)
+        let cursorImage = NSImage(size: canvasSize, flipped: true) { _ in
             NSGraphicsContext.current?.imageInterpolation = .high
-            icon.draw(
-                in: NSRect(x: 4, y: 4, width: 24, height: 24),
-                from: .zero,
-                operation: .sourceOver,
-                fraction: 1,
-                respectFlipped: true,
-                hints: nil
-            )
+            if isPrecision {
+                let path = NSBezierPath()
+                // Four short arms leave the exact click location unobscured.
+                for (start, end) in [
+                    (NSPoint(x: 8.5, y: 1.5), NSPoint(x: 8.5, y: 5.5)),
+                    (NSPoint(x: 8.5, y: 11.5), NSPoint(x: 8.5, y: 15.5)),
+                    (NSPoint(x: 1.5, y: 8.5), NSPoint(x: 5.5, y: 8.5)),
+                    (NSPoint(x: 11.5, y: 8.5), NSPoint(x: 15.5, y: 8.5)),
+                ] {
+                    path.move(to: start)
+                    path.line(to: end)
+                }
+                path.lineCapStyle = .butt
+                NSColor.black.setStroke()
+                path.lineWidth = 2.5
+                path.stroke()
+                NSColor.white.setStroke()
+                path.lineWidth = 1
+                path.stroke()
+            } else {
+                // System cursors need not expose an image that can be composited.
+                let path = NSBezierPath()
+                path.move(to: hotSpot)
+                for point in [NSPoint(x: 1.5, y: 14), NSPoint(x: 4.5, y: 11),
+                              NSPoint(x: 8, y: 17), NSPoint(x: 10.5, y: 15.5),
+                              NSPoint(x: 7, y: 9.5), NSPoint(x: 11.5, y: 9.5)] {
+                    path.line(to: point)
+                }
+                path.close()
+                NSColor.black.setFill()
+                path.fill()
+                NSColor.white.setStroke()
+                path.lineWidth = 1
+                path.lineJoinStyle = .round
+                path.stroke()
+            }
+            if let symbol {
+                let scale = min(symbolBounds.width / max(symbol.size.width, 1),
+                                symbolBounds.height / max(symbol.size.height, 1))
+                let size = NSSize(width: symbol.size.width * scale, height: symbol.size.height * scale)
+                let rect = NSRect(x: symbolBounds.midX - size.width * 0.5,
+                                  y: symbolBounds.midY - size.height * 0.5, width: size.width, height: size.height)
+                NSGraphicsContext.saveGraphicsState()
+                let shadow = NSShadow()
+                shadow.shadowColor = NSColor.black
+                shadow.shadowBlurRadius = 1.5
+                shadow.shadowOffset = .zero
+                shadow.set()
+                symbol.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1,
+                            respectFlipped: true, hints: nil)
+                NSGraphicsContext.restoreGraphicsState()
+            }
             return true
         }
-        return NSCursor(
-            image: cursorImage,
-            hotSpot: NSPoint(x: canvasSize.width * 0.5, y: canvasSize.height * 0.5)
-        )
+        return NSCursor(image: cursorImage, hotSpot: hotSpot)
     }
 
     private static func roiAnchorImage(deleting: Bool) -> NSImage {

@@ -54,7 +54,7 @@ class MetalPreprocessingReuseTests(unittest.TestCase):
                 self.assertIn(".textureDimensions", body)
                 self.assertIn("job.performCompute(", body)
                 self.assertIn("guard completed, job.isCancelled == false", body)
-                self.assertIn("smoothedNormalizedMutualInformation(", body)
+                self.assertIn("job.histogramScorer.scores(", body)
 
     def test_reverse_metric_still_uses_fixed_volume_inverse(self):
         primary = method(RENDERER, "private func primaryMetricValues(")

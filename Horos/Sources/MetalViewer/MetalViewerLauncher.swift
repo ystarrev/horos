@@ -637,7 +637,8 @@ final class MetalViewerLauncher: NSObject {
                 if let importedIdentifiers = importedIdentifiers,
                    importedIdentifiers.isEmpty == false,
                    context.identifiers.isEmpty == false,
-                   context.identifiers.intersects(importedIdentifiers) == false {
+                   context.identifiers.intersects(importedIdentifiers) == false,
+                   contextMatchesImportedStudies(context, identifiers: importedIdentifiers) == false {
                     continue
                 }
 
@@ -657,6 +658,29 @@ final class MetalViewerLauncher: NSObject {
                     applyDuration: CACurrentMediaTime() - applyStarted
                 )
             }
+        }
+    }
+
+    private class func contextMatchesImportedStudies(
+        _ context: ViewerRefreshContext,
+        identifiers: RefreshIdentifiers
+    ) -> Bool {
+        guard identifiers.studyUIDs.isEmpty == false,
+              let imageObject = context.frames.first?
+                .perform(NSSelectorFromString("imageObj"))?.takeUnretainedValue() as? NSManagedObject,
+              imageObject.isDeleted == false,
+              let currentStudy = imageObject.value(forKeyPath: "series.study") as? DicomStudy,
+              currentStudy.isDeleted == false,
+              currentStudy.managedObjectContext != nil else {
+            return false
+        }
+
+        // A retrieved study may have a different name-derived patient UID.
+        return databaseRelatedStudies(for: currentStudy, browser: BrowserController.currentBrowser()).contains { study in
+            guard study.isDeleted == false,
+                  study.managedObjectContext != nil,
+                  let studyUID = study.studyInstanceUID else { return false }
+            return identifiers.studyUIDs.contains(studyUID)
         }
     }
 

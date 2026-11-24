@@ -34,7 +34,15 @@ if [ -f "${make_stamp}" ] && [ -z "$(find "${source_dir}" -type f -newer "${make
     dcmtk_source_changed=NO
 fi
 
-if [ "${dcmtk_source_changed}" = NO ] && [ -d "${copy_dir}" ] && [ ! -f "${copy_dir}/.incomplete" ]; then
+# Reconfiguration recreates the CMake tree and removes Install. Old product
+# copies are reusable only after that configuration has actually been built.
+if [ "${dcmtk_source_changed}" = NO ] \
+    && [ -f "${cmake_dir}/.buildhash" ] \
+    && [ "${cmake_dir}/.buildhash" -ot "${make_stamp}" ] \
+    && [ -d "${install_dir}/lib" ] \
+    && [ -d "${copy_lib_dir}" ] \
+    && [ -d "${copy_include_dir}" ] \
+    && [ ! -f "${copy_dir}/.incomplete" ]; then
     if [ ! -f "${bridge_src}" ] || { [ -f "${bridge_output}" ] && [ "${bridge_src}" -ot "${bridge_output}" ] && { [ ! -f "${bridge_header}" ] || [ "${bridge_header}" -ot "${bridge_output}" ]; } && { [ ! -f "${opj_support_src}" ] || [ "${opj_support_src}" -ot "${bridge_output}" ]; } && { [ ! -f "${openjpeg_lib}" ] || [ "${openjpeg_lib}" -ot "${bridge_output}" ]; } && { [ ! -f "${bridge_script}" ] || [ "${bridge_script}" -ot "${bridge_output}" ]; }; }; then
         touch "$TARGET_TEMP_DIR/Make.stamp"
         exit 0

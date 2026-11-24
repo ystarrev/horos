@@ -1048,6 +1048,36 @@ static inline void metalViewerAtomicAddUInt64(
     }
 }
 
+static inline void metalViewerAccumulateMIND(
+    device atomic_uint *histogram,
+    float2 agreement,
+    uint overlapCount
+) {
+    // Round each voxel before reducing, preserving the original integer score.
+    // Even 1024 contributions of 65535 fit in uint; the global sum retains its carry word.
+    const uint contribution = agreement.y > 0.0
+        ? uint(round(agreement.x * kRegistrationMINDAgreementScale)) : 0u;
+    const uint agreementSum = simd_sum(contribution);
+    const uint validCount = simd_sum(agreement.y > 0.0 ? 1u : 0u);
+    const uint overlapSum = simd_sum(overlapCount);
+    if (simd_is_first()) {
+        if (overlapSum > 0u) {
+            atomic_fetch_add_explicit(
+                &histogram[kRegistrationMINDOverlapCountIndex], overlapSum, memory_order_relaxed
+            );
+        }
+        if (validCount > 0u) {
+            metalViewerAtomicAddUInt64(
+                &histogram[kRegistrationMINDAgreementLowIndex],
+                &histogram[kRegistrationMINDAgreementHighIndex], agreementSum
+            );
+            atomic_fetch_add_explicit(
+                &histogram[kRegistrationMINDValidDescriptorCountIndex], validCount, memory_order_relaxed
+            );
+        }
+    }
+}
+
 static inline MetalViewerMINDDescriptor metalViewerMINDDescriptor(
     texture3d<float, access::sample> texture,
     sampler metricSampler,
@@ -2634,16 +2664,39 @@ kernel void metalViewerRegistrationJointHistogram(
         uniforms.baseTextureSize,
         samplingStride
     );
+    constexpr sampler metricSampler(coord::normalized, address::clamp_to_zero, filter::linear);
+    const float metricMode = uniforms.metricOptions.x;
+    const bool usesMIND = metricMode > 3.5 && metricMode < 4.5;
+    if (usesMIND) {
+        float2 agreement = float2(0.0);
+        uint overlapCount = 0u;
+        if (all(gid < sampleGridSize)) {
+            const uint3 fixedCoordinate = metalViewerRegistrationFixedCoordinate(
+                gid, uniforms.baseTextureSize, samplingStride
+            );
+            const float3 baseCoord = (float3(fixedCoordinate) + 0.5) / float3(uniforms.baseTextureSize);
+            const float3 overlayCoord = (uniforms.fixedVoxelToMovingTexture * float4(float3(fixedCoordinate), 1.0)).xyz;
+            if (all(overlayCoord >= float3(0.0)) && all(overlayCoord <= float3(1.0))) {
+                overlapCount = 1u;
+                agreement = metalViewerMINDAgreement(
+                    baseTexture, overlayTexture, metricSampler, baseCoord, overlayCoord,
+                    uniforms.fixedVoxelToMovingTexture,
+                    float4(uniforms.baseWindowLevel, uniforms.baseWindowWidth,
+                           uniforms.overlayWindowLevel, uniforms.overlayWindowWidth)
+                );
+            }
+        }
+        // Padded and out-of-volume lanes contribute zero but must reach the reduction.
+        metalViewerAccumulateMIND(jointHistogram, agreement, overlapCount);
+        return;
+    }
     if (any(gid >= sampleGridSize)) {
         return;
     }
 
-    constexpr sampler metricSampler(coord::normalized, address::clamp_to_zero, filter::linear);
-    const float metricMode = uniforms.metricOptions.x;
     const bool usesBoneMask = metricMode > 0.5 && metricMode < 1.5;
     const bool usesStructureMetric = metricMode > 1.5 && metricMode < 2.5;
     const bool usesBodyMask = metricMode > 2.5 && metricMode < 3.5;
-    const bool usesMIND = metricMode > 3.5 && metricMode < 4.5;
     const float3 baseSize = float3(uniforms.baseTextureSize);
     const uint3 fixedCoordinate = metalViewerRegistrationFixedCoordinate(
         gid,
@@ -2676,41 +2729,6 @@ kernel void metalViewerRegistrationJointHistogram(
         return;
     }
 
-    if (usesMIND) {
-        atomic_fetch_add_explicit(
-            &jointHistogram[kRegistrationMINDOverlapCountIndex],
-            1u,
-            memory_order_relaxed
-        );
-        const float2 agreement = metalViewerMINDAgreement(
-            baseTexture,
-            overlayTexture,
-            metricSampler,
-            baseCoord,
-            overlayCoord,
-            uniforms.fixedVoxelToMovingTexture,
-            float4(
-                uniforms.baseWindowLevel,
-                uniforms.baseWindowWidth,
-                uniforms.overlayWindowLevel,
-                uniforms.overlayWindowWidth
-            )
-        );
-        if (agreement.y > 0.0) {
-            metalViewerAtomicAddUInt64(
-                &jointHistogram[kRegistrationMINDAgreementLowIndex],
-                &jointHistogram[kRegistrationMINDAgreementHighIndex],
-                uint(round(agreement.x * kRegistrationMINDAgreementScale))
-            );
-            atomic_fetch_add_explicit(
-                &jointHistogram[kRegistrationMINDValidDescriptorCountIndex],
-                1u,
-                memory_order_relaxed
-            );
-        }
-        return;
-    }
-
     const float baseNormalized = metalViewerNormalizedValue(basePixelValue, uniforms.baseWindowLevel, uniforms.baseWindowWidth);
     const float overlayNormalized = metalViewerNormalizedValue(overlayPixelValue, uniforms.overlayWindowLevel, uniforms.overlayWindowWidth);
     float baseMetricValue = baseNormalized;
@@ -2739,7 +2757,9 @@ kernel void metalViewerRegistrationJointHistogramsBatch(
     constant RegistrationUniforms *candidateUniforms [[buffer(0)]],
     device atomic_uint *jointHistograms [[buffer(1)]],
     constant uint &candidateCount [[buffer(2)]],
-    uint3 gid [[thread_position_in_grid]]
+    uint3 gid [[thread_position_in_grid]],
+    uint3 groupPosition [[threadgroup_position_in_grid]],
+    uint3 groupSize [[threads_per_threadgroup]]
 ) {
     if (candidateCount == 0) {
         return;
@@ -2752,25 +2772,67 @@ kernel void metalViewerRegistrationJointHistogramsBatch(
         sharedUniforms.baseTextureSize,
         samplingStride
     );
-    const uint sampleDepth = max(sampleGridSize.z, 1u);
-    const uint candidateTileIndex = gid.z / sampleDepth;
+    // Pad each candidate tile separately so every SIMD group scores one tile,
+    // including when the volume depth is not divisible by the threadgroup depth.
+    const uint sampleGroupDepth = (sampleGridSize.z + groupSize.z - 1u) / groupSize.z;
+    const uint candidateTileIndex = groupPosition.z / max(sampleGroupDepth, 1u);
     const uint firstCandidateIndex = candidateTileIndex * kRegistrationCandidateTileSize;
     if (firstCandidateIndex >= candidateCount) {
         return;
     }
 
-    const uint sampleZ = gid.z - candidateTileIndex * sampleDepth;
-    if (gid.x >= sampleGridSize.x ||
-        gid.y >= sampleGridSize.y ||
-        sampleZ >= sampleGridSize.z) {
+    const uint sampleZ = gid.z - candidateTileIndex * sampleGroupDepth * groupSize.z;
+    const bool validSample = gid.x < sampleGridSize.x && gid.y < sampleGridSize.y && sampleZ < sampleGridSize.z;
+
+    const float metricMode = sharedUniforms.metricOptions.x;
+    const bool usesMIND = metricMode > 3.5 && metricMode < 4.5;
+    if (usesMIND) {
+        const float3 baseSize = float3(sharedUniforms.baseTextureSize);
+        const uint3 fixedCoordinate = metalViewerRegistrationFixedCoordinate(
+            uint3(gid.x, gid.y, sampleZ), sharedUniforms.baseTextureSize, samplingStride
+        );
+        const float3 baseCoord = (float3(fixedCoordinate) + 0.5) / baseSize;
+        const float4 fixedVoxel = float4(float3(fixedCoordinate), 1.0);
+        MetalViewerMINDDescriptor fixedDescriptor;
+        fixedDescriptor.values = float4(0.0);
+        fixedDescriptor.variance = 0.0;
+        if (validSample) {
+            fixedDescriptor = metalViewerMINDDescriptor(
+                baseTexture, metricSampler, baseCoord,
+                float3(1.0 / max(baseSize.x, 1.0), 0.0, 0.0),
+                float3(0.0, 1.0 / max(baseSize.y, 1.0), 0.0),
+                sharedUniforms.baseWindowLevel, sharedUniforms.baseWindowWidth
+            );
+        }
+        const uint candidateEnd = min(firstCandidateIndex + kRegistrationCandidateTileSize, candidateCount);
+        for (uint candidateIndex = firstCandidateIndex; candidateIndex < candidateEnd; ++candidateIndex) {
+            float2 agreement = float2(0.0);
+            uint overlapCount = 0u;
+            if (validSample) {
+                const RegistrationUniforms uniforms = candidateUniforms[candidateIndex];
+                const float3 overlayCoord = (uniforms.fixedVoxelToMovingTexture * fixedVoxel).xyz;
+                if (all(overlayCoord >= float3(0.0)) && all(overlayCoord <= float3(1.0))) {
+                    overlapCount = 1u;
+                    agreement = metalViewerMINDAgreement(
+                        fixedDescriptor, overlayTexture, metricSampler, overlayCoord,
+                        uniforms.fixedVoxelToMovingTexture,
+                        float4(sharedUniforms.baseWindowLevel, sharedUniforms.baseWindowWidth,
+                               sharedUniforms.overlayWindowLevel, sharedUniforms.overlayWindowWidth)
+                    );
+                }
+            }
+            const uint histogramOffset = candidateIndex * kRegistrationHistogramBins * kRegistrationHistogramBins;
+            metalViewerAccumulateMIND(jointHistograms + histogramOffset, agreement, overlapCount);
+        }
+        return;
+    }
+    if (!validSample) {
         return;
     }
 
-    const float metricMode = sharedUniforms.metricOptions.x;
     const bool usesBoneMask = metricMode > 0.5 && metricMode < 1.5;
     const bool usesStructureMetric = metricMode > 1.5 && metricMode < 2.5;
     const bool usesBodyMask = metricMode > 2.5 && metricMode < 3.5;
-    const bool usesMIND = metricMode > 3.5 && metricMode < 4.5;
     const float3 baseSize = float3(sharedUniforms.baseTextureSize);
     const uint3 fixedCoordinate = metalViewerRegistrationFixedCoordinate(
         uint3(gid.x, gid.y, sampleZ),
@@ -2799,21 +2861,6 @@ kernel void metalViewerRegistrationJointHistogramsBatch(
     const uint baseBin = min(uint(baseMetricValue * float(kRegistrationHistogramBins - 1)), kRegistrationHistogramBins - 1);
     const float4 fixedVoxel = float4(fixedVoxel3, 1.0);
     const uint candidateEnd = min(firstCandidateIndex + kRegistrationCandidateTileSize, candidateCount);
-    MetalViewerMINDDescriptor fixedMINDDescriptor;
-    fixedMINDDescriptor.values = float4(0.0);
-    fixedMINDDescriptor.variance = 0.0;
-    if (usesMIND) {
-        fixedMINDDescriptor = metalViewerMINDDescriptor(
-            baseTexture,
-            metricSampler,
-            baseCoord,
-            float3(1.0 / max(baseSize.x, 1.0), 0.0, 0.0),
-            float3(0.0, 1.0 / max(baseSize.y, 1.0), 0.0),
-            sharedUniforms.baseWindowLevel,
-            sharedUniforms.baseWindowWidth
-        );
-    }
-
     for (uint candidateIndex = firstCandidateIndex; candidateIndex < candidateEnd; ++candidateIndex) {
         const RegistrationUniforms uniforms = candidateUniforms[candidateIndex];
         const float3 overlayCoord = (uniforms.fixedVoxelToMovingTexture * fixedVoxel).xyz;
@@ -2830,40 +2877,6 @@ kernel void metalViewerRegistrationJointHistogramsBatch(
         }
 
         const uint histogramOffset = candidateIndex * kRegistrationHistogramBins * kRegistrationHistogramBins;
-        if (usesMIND) {
-            atomic_fetch_add_explicit(
-                &jointHistograms[histogramOffset + kRegistrationMINDOverlapCountIndex],
-                1u,
-                memory_order_relaxed
-            );
-            const float2 agreement = metalViewerMINDAgreement(
-                fixedMINDDescriptor,
-                overlayTexture,
-                metricSampler,
-                overlayCoord,
-                uniforms.fixedVoxelToMovingTexture,
-                float4(
-                    sharedUniforms.baseWindowLevel,
-                    sharedUniforms.baseWindowWidth,
-                    sharedUniforms.overlayWindowLevel,
-                    sharedUniforms.overlayWindowWidth
-                )
-            );
-            if (agreement.y > 0.0) {
-                metalViewerAtomicAddUInt64(
-                    &jointHistograms[histogramOffset + kRegistrationMINDAgreementLowIndex],
-                    &jointHistograms[histogramOffset + kRegistrationMINDAgreementHighIndex],
-                    uint(round(agreement.x * kRegistrationMINDAgreementScale))
-                );
-                atomic_fetch_add_explicit(
-                    &jointHistograms[histogramOffset + kRegistrationMINDValidDescriptorCountIndex],
-                    1u,
-                    memory_order_relaxed
-                );
-            }
-            continue;
-        }
-
         const float overlayNormalized = metalViewerNormalizedValue(
             overlayPixelValue,
             sharedUniforms.overlayWindowLevel,

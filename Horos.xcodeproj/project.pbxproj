@@ -4303,7 +4303,12 @@
 			);
 			shellPath = /bin/sh;
 			shellScript = (
-				"git submodule sync --recursive",
+				"set -eu",
+				"submodule_status=\"$(git -C \"$PROJECT_DIR\" submodule status --recursive)\"",
+				"if printf '%s\\n' \"$submodule_status\" | grep -q '^[-U]'; then",
+				"    echo \"error: Dependency submodules are missing or conflicted. Run git submodule update --init --recursive before building.\" >&2",
+				"    exit 1",
+				"fi",
 				"echo \"Using currently checked-out submodule revisions (skipping git submodule update)\"",
 				"mkdir -p \"$DERIVED_FILE_DIR\"",
 				"touch \"$DERIVED_FILE_DIR/Submodules.stamp\"",
@@ -5131,7 +5136,6 @@
 				LIBRARY_SEARCH_PATHS = (
 					"$(BUILT_PRODUCTS_DIR)/DCMTK/lib",
 					"$(CONFIGURATION_BUILD_DIR)/DCMTK/lib",
-					$CONFIGURATION_TEMP_DIR/DCMTK.build/Install/lib,
 					$CONFIGURATION_TEMP_DIR/OpenJPEG.build/Install/lib,
 					$CONFIGURATION_TEMP_DIR/OpenSSL.build/Install/lib,
 					$CONFIGURATION_TEMP_DIR/GDCM.build/Install/wlib,
@@ -5383,7 +5387,6 @@
 				LIBRARY_SEARCH_PATHS = (
 					"$(BUILT_PRODUCTS_DIR)/DCMTK/lib",
 					"$(CONFIGURATION_BUILD_DIR)/DCMTK/lib",
-					$CONFIGURATION_TEMP_DIR/DCMTK.build/Install/lib,
 					$CONFIGURATION_TEMP_DIR/OpenJPEG.build/Install/lib,
 					$CONFIGURATION_TEMP_DIR/OpenSSL.build/Install/lib,
 					$CONFIGURATION_TEMP_DIR/GDCM.build/Install/wlib,

@@ -133,7 +133,7 @@ class Metal4RegistrationTests(unittest.TestCase):
         self.assertIn("return Array(repeating: .greatestFiniteMagnitude, count: states.count)", BATCH)
         self.assertIn("return pairs.map { _ in Array(repeating: nil, count: states.count) }", SUPPORT)
 
-    def test_dispatch_sizes_kernels_and_candidate_tiling_are_preserved(self):
+    def test_dispatch_sizes_and_per_candidate_tile_padding(self):
         self.assertIn("pipeline: registrationBlockMatchingPipelineState", BLOCK)
         self.assertIn("threadsPerGrid: MTLSize(width: blockGrid.x, height: blockGrid.y, depth: blockGrid.z)", BLOCK)
         self.assertIn("threadsPerThreadgroup: MTLSize(width: 4, height: 4, depth: 2)", BLOCK)
@@ -146,7 +146,8 @@ class Metal4RegistrationTests(unittest.TestCase):
             self.assertIn("pipeline: registrationBatchPipelineState", body)
             self.assertIn("let candidateCount = UInt32(states.count)", body)
             self.assertIn("states.count + registrationCandidateTileSize - 1", body)
-            self.assertIn(".z * candidateTileCount + threadsPerGroup.depth - 1", body)
+            self.assertIn(".z + threadsPerGroup.depth - 1) / threadsPerGroup.depth)", body)
+            self.assertIn("* candidateTileCount", body)
 
     def test_batched_passes_use_separate_storage_without_extra_submissions(self):
         self.assert_order(BATCH, "if evaluatesForwardDirection {", "gpu.setTexture(baseVolumeTexture, index: 0)",
@@ -204,8 +205,7 @@ private final class RegistrationHarness {
             helper = declaration(f"private func {marker}(")
             harness += helper.split("{", 1)[0] + "{ fatalError() }\n"
         for marker in ("voxelSpacing", "normalizedRegistrationSamplingStride", "registrationSampleGridSize",
-                       "registrationSamplingOptions", "registrationVoxelCount", "mindMetricComponents",
-                       "smoothedNormalizedMutualInformation"):
+                       "registrationSamplingOptions", "registrationVoxelCount", "mindMetricComponents"):
             harness += declaration(f"private func {marker}(") + "\n"
         harness += "\n".join(PASSES) + "\n}"
         with tempfile.TemporaryDirectory(prefix="horos-registration-api-") as directory:

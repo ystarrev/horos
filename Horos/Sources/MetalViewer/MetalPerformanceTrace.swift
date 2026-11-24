@@ -24,6 +24,21 @@ enum MetalPerformanceTrace {
         record(operation(), duration: CACurrentMediaTime() - startedAt)
     }
 
+    // One line per search stage, not per candidate; no patient or file identifiers.
+    static func registrationStage(
+        _ stage: String, level: Int, since startedAt: CFTimeInterval?,
+        initialMetric: Float, finalMetric: Float,
+        translationMM: Float, rotationDegrees: Float,
+        iterations: Int, evaluations: Int, converged: Bool, cancelled: Bool
+    ) {
+        guard let startedAt else { return }
+        let reason = cancelled ? "cancelled" : (converged ? "converged" : "budget")
+        NSLog("REGPERF %@ L%d %.1fms iterations=%d evaluations=%d gain=%.7f move=%.4fmm rotate=%.4fdeg stop=%@",
+              stage, level, (CACurrentMediaTime() - startedAt) * 1000,
+              iterations, evaluations, initialMetric - finalMetric,
+              translationMM, rotationDegrees, reason)
+    }
+
     // Attach immediately before submission. No extra command buffers, waits or
     // main-thread work: GPU timestamps are read only after completion.
     static func track(

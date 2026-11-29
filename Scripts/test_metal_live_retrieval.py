@@ -33,6 +33,38 @@ class MetalLiveRetrievalTests(unittest.TestCase):
         self.assertIn("return max(1, delay * 2)", schedule)
         self.assertNotIn("incomingImportCoalescingDelay", schedule)
 
+    def test_refresh_ignores_importer_notifications_before_reading_their_objects(self):
+        schedule = declaration("private class func scheduleDatabaseRefresh(for notification:", self.launcher)
+        for required in ("precondition(Thread.isMainThread)", "retainedControllers.isEmpty == false",
+                         "let database = notification.object as? DicomDatabase", "database.mainDatabase == nil"):
+            self.assertIn(required, schedule)
+            self.assertLess(schedule.index(required), schedule.index("refreshIdentifiers(from: notification)"))
+        database = (ROOT / "Horos/Sources/DicomDatabase.mm").read_text()
+        repost = database.split("-(void)observeIndependentDatabaseNotification:", 1)[1].split("-(BOOL)isLocal", 1)[0]
+        self.assertIn("[idatabase objectsWithIDs:independentObjects]", repost)
+        self.assertIn("postNotificationName:notification.name object:self userInfo:userInfo", repost)
+
+    def test_refresh_identifier_reads_require_live_main_context_objects(self):
+        identifiers = declaration("private class func refreshIdentifiers(from imageObjects:", self.launcher)
+        for required in ("precondition(Thread.isMainThread)", "let context = imageObject.managedObjectContext",
+                         "context.concurrencyType == .mainQueueConcurrencyType", "imageObject.isDeleted == false"):
+            self.assertIn(required, identifiers)
+            self.assertLess(identifiers.index(required), identifiers.index('imageObject.value(forKey: "series")'))
+        for kind, key in (("series", "seriesDICOMUID"), ("study", "studyInstanceUID")):
+            self.assertLess(identifiers.index(f"{kind}.managedObjectContext === context"),
+                            identifiers.index(f'{kind}.value(forKey: "{key}")'))
+            self.assertLess(identifiers.index(f"{kind}.isDeleted == false"),
+                            identifiers.index(f'{kind}.value(forKey: "{key}")'))
+
+    def test_refresh_identifiers_keep_all_matching_keys_without_repeated_relationship_walks(self):
+        identifiers = declaration("private class func refreshIdentifiers(from imageObjects:", self.launcher)
+        for key in ("objectURIs.insert", "seriesUIDs.insert", "studyUIDs.insert", "patientUIDs.insert",
+                    '"seriesDICOMUID"', '"seriesInstanceUID"'):
+            self.assertIn(key, identifiers)
+        self.assertNotIn("value(forKeyPath:", identifiers)
+        self.assertEqual(identifiers.count('imageObject.value(forKey: "series")'), 1)
+        self.assertEqual(identifiers.count('series.value(forKey: "study")'), 1)
+
     def test_refresh_only_updates_matching_open_patient_contexts(self):
         refresh = self.launcher.split("private class func refreshOpenViewersFromDatabase", 1)[1].split("private class func refreshIdentifiers", 1)[0]
         self.assertIn("context.identifiers.intersects(importedIdentifiers) == false", refresh)

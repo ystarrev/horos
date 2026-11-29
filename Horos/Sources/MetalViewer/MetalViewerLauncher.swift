@@ -569,6 +569,12 @@ final class MetalViewerLauncher: NSObject {
     }
 
     private class func scheduleDatabaseRefresh(for notification: Notification) {
+        precondition(Thread.isMainThread)
+        // Importers also post their private-context objects. The main database reposts safe copies.
+        guard retainedControllers.isEmpty == false,
+              let database = notification.object as? DicomDatabase,
+              database.mainDatabase == nil else { return }
+
         let identifiers = refreshIdentifiers(from: notification)
         if identifiers == nil {
             pendingRefreshIdentifiers = nil
@@ -700,29 +706,40 @@ final class MetalViewerLauncher: NSObject {
     }
 
     private class func refreshIdentifiers(from imageObjects: [NSManagedObject]) -> RefreshIdentifiers {
+        precondition(Thread.isMainThread)
         var identifiers = RefreshIdentifiers()
 
         for imageObject in imageObjects {
+            guard let context = imageObject.managedObjectContext,
+                  context.concurrencyType == .mainQueueConcurrencyType,
+                  imageObject.isDeleted == false else { continue }
+
             identifiers.objectURIs.insert(imageObject.objectID.uriRepresentation().absoluteString)
 
-            if let studyUID = imageObject.value(forKeyPath: "series.study.studyInstanceUID") as? String, studyUID.isEmpty == false {
+            guard let series = imageObject.value(forKey: "series") as? NSManagedObject,
+                  series.managedObjectContext === context,
+                  series.isDeleted == false else { continue }
+
+            identifiers.seriesUIDs.insert(series.objectID.uriRepresentation().absoluteString)
+
+            if let seriesDICOMUID = series.value(forKey: "seriesDICOMUID") as? String, seriesDICOMUID.isEmpty == false {
+                identifiers.seriesUIDs.insert(seriesDICOMUID)
+            }
+
+            if let seriesInstanceUID = series.value(forKey: "seriesInstanceUID") as? String, seriesInstanceUID.isEmpty == false {
+                identifiers.seriesUIDs.insert(seriesInstanceUID)
+            }
+
+            guard let study = series.value(forKey: "study") as? NSManagedObject,
+                  study.managedObjectContext === context,
+                  study.isDeleted == false else { continue }
+
+            if let studyUID = study.value(forKey: "studyInstanceUID") as? String, studyUID.isEmpty == false {
                 identifiers.studyUIDs.insert(studyUID)
             }
 
-            if let patientUID = imageObject.value(forKeyPath: "series.study.patientUID") as? String, patientUID.isEmpty == false {
+            if let patientUID = study.value(forKey: "patientUID") as? String, patientUID.isEmpty == false {
                 identifiers.patientUIDs.insert(patientUID)
-            }
-
-            if let series = imageObject.value(forKey: "series") as? NSManagedObject {
-                identifiers.seriesUIDs.insert(series.objectID.uriRepresentation().absoluteString)
-
-                if let seriesDICOMUID = series.value(forKey: "seriesDICOMUID") as? String, seriesDICOMUID.isEmpty == false {
-                    identifiers.seriesUIDs.insert(seriesDICOMUID)
-                }
-
-                if let seriesInstanceUID = series.value(forKey: "seriesInstanceUID") as? String, seriesInstanceUID.isEmpty == false {
-                    identifiers.seriesUIDs.insert(seriesInstanceUID)
-                }
             }
         }
 

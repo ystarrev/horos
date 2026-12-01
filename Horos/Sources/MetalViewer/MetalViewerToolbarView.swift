@@ -38,6 +38,10 @@ final class MetalViewerToolbarView: NSView {
         case addAnchor
         case deleteAnchor
         case refineFromImage
+        case approveForTraining
+        case withdrawTrainingApproval
+        case chooseTrainingFolder
+        case revealTrainingFolder
         case finishEditing
         case duplicate
         case rename
@@ -210,7 +214,11 @@ final class MetalViewerToolbarView: NSView {
     func reloadROIMenu(
         store: MetalStudyROIStore,
         editingMode: MetalStudyROIEditingMode,
-        canCreateSEGFromLegacyBrush: Bool = false
+        canCreateSEGFromLegacyBrush: Bool = false,
+        trainingApprovalStatus: String = "",
+        canApproveForTraining: Bool = false,
+        canWithdrawTrainingApproval: Bool = false,
+        hasTrainingFolder: Bool = false
     ) {
         roiPopup.removeAllItems()
         legacyBrushSEGButton.isEnabled = canCreateSEGFromLegacyBrush
@@ -303,6 +311,15 @@ final class MetalViewerToolbarView: NSView {
         roiPopup.menu?.addItem(.separator())
         addItem(NSLocalizedString("Undo ROI Edit", comment: ""), command: .undo, enabled: store.canUndo)
         addItem(NSLocalizedString("Redo ROI Edit", comment: ""), command: .redo, enabled: store.canRedo)
+
+        roiPopup.menu?.addItem(.separator())
+        let trainingStatus = NSMenuItem(title: trainingApprovalStatus, action: nil, keyEquivalent: "")
+        trainingStatus.isEnabled = false
+        roiPopup.menu?.addItem(trainingStatus)
+        addItem(NSLocalizedString("Approve ROI for Training...", comment: ""), command: .approveForTraining, enabled: canApproveForTraining)
+        addItem(NSLocalizedString("Withdraw Training Approval...", comment: ""), command: .withdrawTrainingApproval, enabled: canWithdrawTrainingApproval)
+        addItem(NSLocalizedString("Choose Training Repository...", comment: ""), command: .chooseTrainingFolder)
+        addItem(NSLocalizedString("Show Training Repository", comment: ""), command: .revealTrainingFolder, enabled: hasTrainingFolder)
 
         if let selected = store.selectedROI {
             let selectedTitle = String(format: NSLocalizedString("%@ — %.3f mL", comment: ""), selected.name, selected.volumeML)

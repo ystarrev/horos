@@ -334,6 +334,21 @@ final class MetalImageView: MTKView {
     private var studyROIProjectionAvailable = true
     private var activeStudyROIGesture: StudyROIGesture = .none
     private var studyROIContourCache: StudyROIContourCache?
+    private var studyROIRefinementPreview: StudyROIRefinementPreview?
+
+    private struct StudyROIRefinementPreview {
+        let requestIdentifier: UUID
+        let sourceRevision: UInt64
+        let roi: MetalStudyROI
+    }
+
+    private var displayedStudyROI: MetalStudyROI? {
+        guard let store = studyROIStore, let selected = store.selectedROI else { return nil }
+        guard let preview = studyROIRefinementPreview, preview.roi.id == selected.id,
+              !store.hasProvisionalEdits,
+              store.trainingRevision(for: selected.id) == preview.sourceRevision else { return selected }
+        return preview.roi
+    }
 
     private enum StudyROIGesture {
         case none
@@ -708,7 +723,6 @@ final class MetalImageView: MTKView {
     var tumourSeedPlacementHandler: ((MetalViewerTumourSeedPlacement) -> Void)?
     var tumourSeedDeletionHandler: ((String) -> Void)?
     var studyROIEditingModeDidChange: ((MetalStudyROIEditingMode) -> Void)?
-    var studyROIRefinementHandler: ((Bool) -> Void)?
     var mprRotationDidChange: ((simd_quatf) -> Void)?
     var measurementsDidChange: (([MetalViewerMeasurementOverlay]) -> Void)?
     var mouseToolAssignments = MetalViewerMouseToolAssignments() {
@@ -988,6 +1002,7 @@ final class MetalImageView: MTKView {
         frameOfReferenceUID: String,
         currentToCanonicalTransform: simd_float4x4? = matrix_identity_float4x4
     ) {
+        if studyROIStore !== store { studyROIRefinementPreview = nil }
         studyROIStore = store
         studyROISourceSeriesIdentifier = sourceSeriesIdentifier
         studyROISourceStudyIdentifier = sourceStudyIdentifier
@@ -1020,6 +1035,28 @@ final class MetalImageView: MTKView {
         studyROIContourCache = nil
         needsDisplay = true
         mprPreviewOverlayView.needsDisplay = true
+    }
+
+    func setStudyROIRefinementPreview(
+        _ roi: MetalStudyROI,
+        sourceRevision: UInt64,
+        requestIdentifier: UUID
+    ) {
+        precondition(Thread.isMainThread)
+        guard let store = studyROIStore, store.selectedROIIdentifier == roi.id,
+              !store.hasProvisionalEdits, store.trainingRevision(for: roi.id) == sourceRevision else { return }
+        studyROIRefinementPreview = StudyROIRefinementPreview(
+            requestIdentifier: requestIdentifier, sourceRevision: sourceRevision, roi: roi
+        )
+        refreshStudyROIOverlay()
+    }
+
+    func clearStudyROIRefinementPreview(requestIdentifier: UUID? = nil) {
+        precondition(Thread.isMainThread)
+        guard let preview = studyROIRefinementPreview,
+              requestIdentifier == nil || preview.requestIdentifier == requestIdentifier else { return }
+        studyROIRefinementPreview = nil
+        refreshStudyROIOverlay()
     }
 
     func setStudyROISurfaceOpacity(_ opacity: Float) {
@@ -2214,7 +2251,6 @@ final class MetalImageView: MTKView {
             guard hasMoved || hypot(point.x - dragAnchor.x, point.y - dragAnchor.y) > 2 else { return true }
             guard let anchor = studyROICanonicalWorldPoint(at: point) else { return true }
             studyROIStore?.moveAnchor(at: anchorIndex, to: anchor, in: identifier)
-            studyROIRefinementHandler?(true)
             activeStudyROIGesture = .movingAnchor(
                 identifier: identifier,
                 anchorIndex: anchorIndex,
@@ -2254,7 +2290,6 @@ final class MetalImageView: MTKView {
             }
             activeStudyROIGesture = .none
             refreshStudyROIOverlay()
-            studyROIRefinementHandler?(false)
             return true
         case let .movingAnchor(identifier, anchorIndex, hasMoved):
             if hasMoved, let anchor = studyROICanonicalWorldPoint(at: point) {
@@ -2263,7 +2298,6 @@ final class MetalImageView: MTKView {
             studyROIStore?.finishMovingAnchor(in: identifier)
             activeStudyROIGesture = .none
             refreshStudyROIOverlay()
-            studyROIRefinementHandler?(false)
             return true
         case let .deletingAnchor(identifier, anchorIndex):
             if studyROIAnchorHit(at: point)?.anchorIndex == anchorIndex {
@@ -2271,7 +2305,6 @@ final class MetalImageView: MTKView {
             }
             activeStudyROIGesture = .none
             refreshStudyROIOverlay()
-            studyROIRefinementHandler?(false)
             return true
         }
     }
@@ -2657,7 +2690,7 @@ final class MetalImageView: MTKView {
         guard renderer.displayMode == .mpr3D,
               studyROIProjectionAvailable,
               let store = studyROIStore,
-              let roi = store.selectedROI else { return }
+              let roi = displayedStudyROI else { return }
 
         // Compare the contour's inputs, not display-only state such as WL/WW.
         let slices = studyROISliceGeometries()

@@ -2586,6 +2586,16 @@ final class MetalViewerSeries {
         modality.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("MR") == .orderedSame
     }
 
+    var expectedSourceFrameCount: Int {
+        guard !imageObjects.isEmpty else { return cachedPixList?.count ?? 0 }
+        if imageObjects.count == 1,
+           let frames = imageObjects[0].value(forKey: "numberOfFrames") as? NSNumber,
+           frames.intValue > 1 {
+            return frames.intValue
+        }
+        return imageObjects.count
+    }
+
     var frameOfReferenceUID: String? {
         if hasResolvedFrameOfReferenceUID {
             return cachedFrameOfReferenceUID

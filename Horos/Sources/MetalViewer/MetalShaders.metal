@@ -3311,3 +3311,106 @@ kernel void metalStudyROIRedBlackRelaxation(
         );
     }
 }
+
+struct MetalStudyROIFairingUniforms {
+    uint3 dimensions;
+    uint voxelCount;
+    float membraneWeight;
+    float bendingWeight;
+    float fidelityWeight;
+    float timeStep;
+    float volumeBias;
+    uint2 padding;
+};
+
+struct MetalStudyROIFairingNeighbors {
+    uint indices[6];
+    float edges[6];
+    uint count;
+};
+
+static inline MetalStudyROIFairingNeighbors metalStudyROIFairingNeighbors(
+    uint index, uint3 dimensions,
+    const device float *xEdges, const device float *yEdges, const device float *zEdges
+) {
+    MetalStudyROIFairingNeighbors result = {};
+    const uint plane = dimensions.x * dimensions.y;
+    const uint z = index / plane;
+    const uint y = (index - z * plane) / dimensions.x;
+    const uint x = index % dimensions.x;
+    uint candidates[6] = { index, index, index, index, index, index };
+    float weights[6] = { 0, 0, 0, 0, 0, 0 };
+    if (x > 0) { candidates[0] = index - 1; weights[0] = xEdges[index - 1]; }
+    if (x + 1 < dimensions.x) { candidates[1] = index + 1; weights[1] = xEdges[index]; }
+    if (y > 0) { candidates[2] = index - dimensions.x; weights[2] = yEdges[index - dimensions.x]; }
+    if (y + 1 < dimensions.y) { candidates[3] = index + dimensions.x; weights[3] = yEdges[index]; }
+    if (z > 0) { candidates[4] = index - plane; weights[4] = zEdges[index - plane]; }
+    if (z + 1 < dimensions.z) { candidates[5] = index + plane; weights[5] = zEdges[index]; }
+    for (uint n = 0; n < 6; ++n) {
+        if (weights[n] > 0.0f) {
+            result.indices[result.count] = candidates[n];
+            result.edges[result.count] = weights[n];
+            ++result.count;
+        }
+    }
+    return result;
+}
+
+// First pass computes Q L p. Invalid image neighbors have zero edge weights
+// and are omitted in both passes, preserving a symmetric graph Laplacian.
+kernel void metalStudyROIFairingLaplacian(
+    const device float *probabilities [[buffer(0)]],
+    const device float *xEdges [[buffer(3)]],
+    const device float *yEdges [[buffer(4)]],
+    const device float *zEdges [[buffer(5)]],
+    constant MetalStudyROIFairingUniforms &uniforms [[buffer(6)]],
+    device float *laplacian [[buffer(7)]],
+    const device float *adaptivity [[buffer(9)]],
+    uint index [[thread_position_in_grid]]
+) {
+    if (index >= uniforms.voxelCount) { return; }
+    const auto neighbors = metalStudyROIFairingNeighbors(index, uniforms.dimensions, xEdges, yEdges, zEdges);
+    float value = 0.0f;
+    for (uint n = 0; n < neighbors.count; ++n) {
+        value += probabilities[neighbors.indices[n]] - probabilities[index];
+    }
+    laplacian[index] = clamp(adaptivity[index], 0.03f, 1.0f) * value;
+}
+
+// Jacobi descent for image-weighted membrane + thin-plate + data + weak volume
+// energy. Source and destination never alias, including same-parity neighbors.
+kernel void metalStudyROIFairingStep(
+    const device float *probabilities [[buffer(0)]],
+    const device float *fixedValues [[buffer(1)]],
+    const device float *referenceValues [[buffer(2)]],
+    const device float *xEdges [[buffer(3)]],
+    const device float *yEdges [[buffer(4)]],
+    const device float *zEdges [[buffer(5)]],
+    constant MetalStudyROIFairingUniforms &uniforms [[buffer(6)]],
+    const device float *laplacian [[buffer(7)]],
+    device float *next [[buffer(8)]],
+    const device float *adaptivity [[buffer(9)]],
+    uint index [[thread_position_in_grid]]
+) {
+    if (index >= uniforms.voxelCount) { return; }
+    if (isfinite(fixedValues[index])) {
+        next[index] = clamp(fixedValues[index], 0.0f, 1.0f);
+        return;
+    }
+    const auto neighbors = metalStudyROIFairingNeighbors(index, uniforms.dimensions, xEdges, yEdges, zEdges);
+    const float q = clamp(adaptivity[index], 0.03f, 1.0f);
+    float membrane = 0.0f;
+    float bending = 0.0f;
+    for (uint n = 0; n < neighbors.count; ++n) {
+        const uint neighbor = neighbors.indices[n];
+        const float otherQ = clamp(adaptivity[neighbor], 0.03f, 1.0f);
+        const float symmetricQ = 2.0f * q * otherQ / (q + otherQ);
+        const float imageWeight = 0.25f + 0.75f * clamp(neighbors.edges[n], 0.0f, 1.0f);
+        membrane += symmetricQ * imageWeight * (probabilities[neighbor] - probabilities[index]);
+        bending += laplacian[neighbor] - laplacian[index];
+    }
+    const float fidelity = uniforms.fidelityWeight * (1.0f + 8.0f * (1.0f - q));
+    const float force = uniforms.membraneWeight * membrane - uniforms.bendingWeight * bending
+        - fidelity * (probabilities[index] - referenceValues[index]) - uniforms.volumeBias;
+    next[index] = clamp(probabilities[index] + uniforms.timeStep * force, 0.0f, 1.0f);
+}

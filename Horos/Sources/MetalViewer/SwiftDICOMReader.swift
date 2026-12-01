@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import simd
 
 // Database paths can be reused after deletion, and metadata edits can replace
 // files in place. A pathname alone is not a pixel/geometry cache identity.
@@ -135,6 +136,7 @@ final class SwiftDICOMReader {
     let numberOfFrames: Int
 
     let fileRevision: SwiftDICOMFileRevision
+    var hasPixelData: Bool { root.element(for: .pixelData) != nil }
     private let data: Data
     private let root: SwiftDICOMDataset
     private let fileMeta: SwiftDICOMDataset?
@@ -607,7 +609,10 @@ final class SwiftDICOMReader {
         )
     }
 
-    func frameGeometryAttributes(at frameIndex: Int) -> SwiftDICOMFrameGeometryAttributes? {
+    func frameGeometryAttributes(
+        at frameIndex: Int,
+        requiringExplicitGeometry: Bool = false
+    ) -> SwiftDICOMFrameGeometryAttributes? {
         guard frameIndex >= 0, frameIndex < numberOfFrames else { return nil }
         let sharedGroup = root.sequenceItems(for: .sharedFunctionalGroups).first
         let perFrameGroup = root.sequenceItems(for: .perFrameFunctionalGroups).safeElement(at: frameIndex)
@@ -617,9 +622,9 @@ final class SwiftDICOMReader {
             ?? sharedGroup?.firstSequenceItem(for: .planeOrientationSequence)
             ?? sharedGroup?.firstSequenceItem(for: .planeOrientationVolumeSequence)
         let orientationValues = Self.numbers(in: planeOrientation, tag: .imageOrientationPatient)
-            ?? Self.numbers(in: planeOrientation, tag: .imageOrientationVolume)
+            ?? (requiringExplicitGeometry ? nil : Self.numbers(in: planeOrientation, tag: .imageOrientationVolume))
             ?? Self.numbers(in: root, tag: .imageOrientationPatient)
-            ?? Self.numbers(in: root, tag: .imageOrientationVolume)
+            ?? (requiringExplicitGeometry ? nil : Self.numbers(in: root, tag: .imageOrientationVolume))
 
         var row = SIMD3<Double>(1, 0, 0)
         var column = SIMD3<Double>(0, 1, 0)
@@ -633,9 +638,9 @@ final class SwiftDICOMReader {
             ?? sharedGroup?.firstSequenceItem(for: .planePositionSequence)
             ?? sharedGroup?.firstSequenceItem(for: .planePositionVolumeSequence)
         let positionValues = Self.numbers(in: planePosition, tag: .imagePositionPatient)
-            ?? Self.numbers(in: planePosition, tag: .imagePositionVolume)
+            ?? (requiringExplicitGeometry ? nil : Self.numbers(in: planePosition, tag: .imagePositionVolume))
             ?? Self.numbers(in: root, tag: .imagePositionPatient)
-            ?? Self.numbers(in: root, tag: .imagePositionVolume)
+            ?? (requiringExplicitGeometry ? nil : Self.numbers(in: root, tag: .imagePositionVolume))
             ?? []
         let origin = positionValues.count >= 3
             ? SIMD3<Double>(positionValues[0], positionValues[1], positionValues[2])
@@ -643,10 +648,22 @@ final class SwiftDICOMReader {
 
         let pixelMeasures = perFrameGroup?.firstSequenceItem(for: .pixelMeasuresSequence)
             ?? sharedGroup?.firstSequenceItem(for: .pixelMeasuresSequence)
-        let spacing = Self.numbers(in: pixelMeasures, tag: .pixelSpacing)
+        let patientSpacing = Self.numbers(in: pixelMeasures, tag: .pixelSpacing)
             ?? Self.numbers(in: root, tag: .pixelSpacing)
-            ?? Self.numbers(in: root, tag: .imagerPixelSpacing)
+        let spacing = patientSpacing
+            ?? (requiringExplicitGeometry ? nil : Self.numbers(in: root, tag: .imagerPixelSpacing))
             ?? []
+
+        if requiringExplicitGeometry {
+            guard let orientationValues, orientationValues.count == 6,
+                  positionValues.count == 3, patientSpacing?.count == 2,
+                  orientationValues.allSatisfy(\.isFinite),
+                  positionValues.allSatisfy(\.isFinite),
+                  spacing.allSatisfy({ $0.isFinite && $0 > 0 }),
+                  abs(simd_length(row) - 1) < 0.001,
+                  abs(simd_length(column) - 1) < 0.001,
+                  abs(simd_dot(row, column)) < 0.001 else { return nil }
+        }
 
         return SwiftDICOMFrameGeometryAttributes(
             origin: origin,

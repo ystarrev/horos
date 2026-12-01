@@ -575,6 +575,193 @@ enum MetalStudyROIAnchorKind: String, Codable, Equatable, Sendable {
     case automatic
 }
 
+/// A positive distance scale for the probability field. Multiplication preserves
+/// its exact zero set, unlike replacing it with an interpolated distance mask.
+private struct MetalStudyROISurfaceMetric: Equatable, Sendable {
+    let field: MetalStudyROIVoxelField
+    let scales: [Float]
+
+    init(field: MetalStudyROIVoxelField) {
+        self.field = field
+        let size = field.dimensions
+        let plane = size.x * size.y
+        let spacing = Float(field.spacingMM)
+        let limit = Float(field.extentMaximumDistance(from: field.origin.vector) + field.spacingMM)
+        let bytes = [UInt8](field.probabilities)
+        var distances = Array(repeating: limit, count: bytes.count)
+        for z in 0..<size.z {
+            for y in 0..<size.y {
+                for x in 0..<size.x {
+                    let index = (z * size.y + y) * size.x + x
+                    if bytes[index] >= 128,
+                       x == 0 || y == 0 || z == 0 || x == size.x - 1 || y == size.y - 1 || z == size.z - 1 {
+                        distances[index] = min(distances[index], spacing * 0.5)
+                    }
+                    var neighbors: [Int] = []
+                    if x + 1 < size.x { neighbors.append(index + 1) }
+                    if y + 1 < size.y { neighbors.append(index + size.x) }
+                    if z + 1 < size.z { neighbors.append(index + plane) }
+                    for neighbor in neighbors where (bytes[index] >= 128) != (bytes[neighbor] >= 128) {
+                        let fraction = abs((127.5 - Float(bytes[index])) / (Float(bytes[neighbor]) - Float(bytes[index])))
+                        distances[index] = min(distances[index], fraction * spacing)
+                        distances[neighbor] = min(distances[neighbor], (1 - fraction) * spacing)
+                    }
+                }
+            }
+        }
+        // Two 26-neighbour chamfer sweeps approximate distance magnitude only.
+        // The original trilinear probability, not this approximation, supplies
+        // the sign and the unedited surface position.
+        var offsets: [(Int, Int, Int, Float)] = []
+        for dz in -1...0 {
+            for dy in -1...1 {
+                for dx in -1...1 where dz < 0 || (dz == 0 && (dy < 0 || (dy == 0 && dx < 0))) {
+                    offsets.append((dx, dy, dz, spacing * Float(sqrt(Double(dx * dx + dy * dy + dz * dz)))))
+                }
+            }
+        }
+        for direction in [1, -1] {
+            for z in stride(from: direction == 1 ? 0 : size.z - 1,
+                            through: direction == 1 ? size.z - 1 : 0, by: direction) {
+                for y in stride(from: direction == 1 ? 0 : size.y - 1,
+                                through: direction == 1 ? size.y - 1 : 0, by: direction) {
+                    for x in stride(from: direction == 1 ? 0 : size.x - 1,
+                                    through: direction == 1 ? size.x - 1 : 0, by: direction) {
+                        let index = (z * size.y + y) * size.x + x
+                        for (dx, dy, dz, cost) in offsets {
+                            let nx = x + dx * direction
+                            let ny = y + dy * direction
+                            let nz = z + dz * direction
+                            guard nx >= 0, nx < size.x, ny >= 0, ny < size.y, nz >= 0, nz < size.z else { continue }
+                            let neighbor = (nz * size.y + ny) * size.x + nx
+                            distances[index] = min(distances[index], distances[neighbor] + cost)
+                        }
+                    }
+                }
+            }
+        }
+        scales = bytes.indices.map { index in
+            max(distances[index] / max(abs(0.5 - Float(bytes[index]) / 255), 1e-6), spacing * 0.01)
+        }
+    }
+
+    func scale(at point: SIMD3<Double>) -> Double {
+        guard point.x.isFinite, point.y.isFinite, point.z.isFinite else { return field.spacingMM }
+        let c = (point - field.origin.vector) / field.spacingMM
+        let size = field.dimensions
+        let upper = SIMD3<Double>(Double(size.x - 1), Double(size.y - 1), Double(size.z - 1))
+        let clipped = simd_min(simd_max(c, .zero), upper)
+        if clipped != c {
+            return 2 * (simd_distance(c, clipped) + 1) * field.spacingMM
+        }
+        let x0 = Int(floor(c.x)), y0 = Int(floor(c.y)), z0 = Int(floor(c.z))
+        let fraction = c - SIMD3<Double>(Double(x0), Double(y0), Double(z0))
+        var value = 0.0
+        for z in 0...1 {
+            for y in 0...1 {
+                for x in 0...1 {
+                    let weight = (x == 0 ? 1 - fraction.x : fraction.x)
+                        * (y == 0 ? 1 - fraction.y : fraction.y)
+                        * (z == 0 ? 1 - fraction.z : fraction.z)
+                    let index = (min(z0 + z, size.z - 1) * size.y + min(y0 + y, size.y - 1))
+                        * size.x + min(x0 + x, size.x - 1)
+                    value += Double(scales[index]) * weight
+                }
+            }
+        }
+        return max(value, field.spacingMM * 0.01)
+    }
+
+    func value(at point: SIMD3<Double>) -> Double {
+        (0.5 - (field.probability(at: point) ?? 0)) * scale(at: point)
+    }
+}
+
+private final class MetalStudyROISurfaceMetricCache: @unchecked Sendable {
+    static let shared = MetalStudyROISurfaceMetricCache()
+    private let lock = NSLock()
+    private var entries: [MetalStudyROISurfaceMetric] = []
+
+    func metric(for field: MetalStudyROIVoxelField) -> MetalStudyROISurfaceMetric {
+        lock.lock()
+        defer { lock.unlock() }
+        if let index = entries.firstIndex(where: { $0.field == field }) {
+            let metric = entries.remove(at: index)
+            entries.append(metric)
+            return metric
+        }
+        let metric = MetalStudyROISurfaceMetric(field: field)
+        entries.append(metric)
+        if entries.count > 3 { entries.removeFirst() }
+        return metric
+    }
+}
+
+/// Minimum-native-norm compact RBF fit of scalar boundary/normal equations.
+/// This changes an implicit function, never a patient-space coordinate mapping.
+private struct MetalStudyROISurfaceFit: Equatable, Sendable {
+    let points: [SIMD3<Double>]
+    let coefficients: [Double]
+    let supportMM: Double
+
+    static func kernel(_ distance: Double, support: Double) -> Double {
+        let q = distance / support
+        guard q < 1 else { return 0 }
+        return pow(1 - max(q, 0), 4) * (4 * q + 1)
+    }
+
+    init?(points: [SIMD3<Double>], residuals: [Double], supportMM: Double) {
+        let count = points.count
+        guard count > 0, count == residuals.count, supportMM.isFinite, supportMM > 0,
+              points.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }),
+              residuals.allSatisfy(\.isFinite) else { return nil }
+        var lower = Array(repeating: 0.0, count: count * count)
+        for row in 0..<count {
+            for column in 0...row {
+                var value = Self.kernel(simd_distance(points[row], points[column]), support: supportMM)
+                for k in 0..<column { value -= lower[row * count + k] * lower[column * count + k] }
+                if row == column {
+                    guard value.isFinite, value > 1e-12 else { return nil }
+                    lower[row * count + column] = sqrt(value)
+                } else {
+                    lower[row * count + column] = value / lower[column * count + column]
+                }
+            }
+        }
+        var forward = Array(repeating: 0.0, count: count)
+        for row in 0..<count {
+            var value = residuals[row]
+            for k in 0..<row { value -= lower[row * count + k] * forward[k] }
+            forward[row] = value / lower[row * count + row]
+        }
+        var coefficients = Array(repeating: 0.0, count: count)
+        for row in stride(from: count - 1, through: 0, by: -1) {
+            var value = forward[row]
+            for k in (row + 1)..<count { value -= lower[k * count + row] * coefficients[k] }
+            coefficients[row] = value / lower[row * count + row]
+        }
+        guard coefficients.allSatisfy(\.isFinite) else { return nil }
+        for row in 0..<count {
+            var value = 0.0
+            for column in 0..<count {
+                value += coefficients[column] * Self.kernel(simd_distance(points[row], points[column]), support: supportMM)
+            }
+            guard abs(value - residuals[row]) <= 1e-5 else { return nil }
+        }
+        self.points = points
+        self.coefficients = coefficients
+        self.supportMM = supportMM
+    }
+
+    func value(at point: SIMD3<Double>) -> Double {
+        var value = 0.0
+        for index in points.indices {
+            value += coefficients[index] * Self.kernel(simd_distance(point, points[index]), support: supportMM)
+        }
+        return value
+    }
+}
+
 struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     var trackingUID: String
@@ -595,12 +782,11 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
     var modifiedAt: Date
     var voxelField: MetalStudyROIVoxelField?
 
-    private var kernelAnchorDirections: [SIMD3<Double>] = []
     private var kernelAnchorRadii: [Double] = []
-    private var kernelAnchorDisplacements: [SIMD3<Double>] = []
     private var kernelSpatialSupportMM = 4.0
     private var hasAnchorDeformation = false
-    private var kernelAngularSupport = 1.0
+    private var kernelSurfaceMetric: MetalStudyROISurfaceMetric? = nil
+    private var kernelSurfaceFit: MetalStudyROISurfaceFit? = nil
 
     init(
         id: UUID = UUID(),
@@ -668,10 +854,13 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
     }
 
     var conservativeBoundingRadiusMM: Double {
-        max(
+        let baseline = max(
             max(radiusMM, kernelAnchorRadii.max() ?? radiusMM),
             voxelField?.occupiedMaximumDistance(from: center.vector) ?? 0
         )
+        // Outside every compact support the original field is unchanged.
+        guard let fit = kernelSurfaceFit else { return baseline }
+        return max(baseline, (fit.points.map { simd_distance(center.vector, $0) }.max() ?? 0) + fit.supportMM)
     }
 
     var manualAnchorCount: Int {
@@ -682,110 +871,40 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
         max(anchors.count - manualAnchorCount, 0)
     }
 
+    var anchorSurfaceFitIsValid: Bool {
+        !hasAnchorDeformation || kernelSurfaceFit != nil
+    }
+
     func anchorKind(at index: Int) -> MetalStudyROIAnchorKind {
         anchorKinds.indices.contains(index) ? anchorKinds[index] : .manual
     }
 
     func surfaceRadius(along proposedDirection: SIMD3<Double>) -> Double {
         let directionLength = simd_length(proposedDirection)
-        guard directionLength > 0.000_001 else {
-            return radiusMM
-        }
+        guard directionLength > 0.000_001 else { return radiusMM }
         let direction = proposedDirection / directionLength
-
-        if let voxelField,
-           let baselineRadius = voxelField.surfaceRadius(
-               from: center.vector,
-               along: direction
-           ) {
-            guard hasAnchorDeformation else { return baselineRadius }
-            let baselinePoint = center.vector + direction * baselineRadius
-            var deformedPoint = baselinePoint
-            // The displacement kernels are centred on their edited target
-            // locations. A few fixed-point iterations find the corresponding
-            // deformed surface point without assuming the surface is spherical.
-            for _ in 0..<3 {
-                deformedPoint = baselinePoint + interpolatedSurfaceDisplacement(at: deformedPoint)
+        if !hasAnchorDeformation {
+            return voxelField?.surfaceRadius(from: center.vector, along: direction) ?? radiusMM
+        }
+        guard implicitValue(at: center.vector) <= 0 else { return radiusMM }
+        let maximum = max(radiusMM, kernelAnchorRadii.max() ?? radiusMM)
+            + kernelSpatialSupportMM + (voxelField?.extentMaximumDistance(from: center.vector) ?? 0)
+        let step = max(min(voxelField?.spacingMM ?? 0.5, 1) * 0.5, 0.1)
+        var lower = 0.0
+        var upper = step
+        while upper <= maximum {
+            if implicitValue(at: center.vector + direction * upper) > 0 {
+                for _ in 0..<16 {
+                    let middle = (lower + upper) * 0.5
+                    if implicitValue(at: center.vector + direction * middle) <= 0 { lower = middle }
+                    else { upper = middle }
+                }
+                return (lower + upper) * 0.5
             }
-            return max(simd_dot(deformedPoint - center.vector, direction), 0.5)
+            lower = upper
+            upper += step
         }
-
-        guard anchors.isEmpty == false,
-              anchors.count == kernelAnchorDirections.count,
-              anchors.count == kernelAnchorRadii.count else {
-            return radiusMM
-        }
-        return max(
-            interpolatedAnchorValue(
-                along: direction,
-                values: kernelAnchorRadii,
-                fallback: radiusMM
-            ),
-            0.5
-        )
-    }
-
-    private func interpolatedAnchorValue(
-        along direction: SIMD3<Double>,
-        values: [Double],
-        fallback: Double
-    ) -> Double {
-        guard values.count == anchors.count else { return fallback }
-        var weightedRadius = 0.0
-        var totalWeight = 0.0
-        var uncoveredFraction = 1.0
-        for index in anchors.indices {
-            let chordDistance = simd_distance(direction, kernelAnchorDirections[index])
-            if chordDistance < 0.000_001 {
-                return values[index]
-            }
-            let kernel = Self.wendlandC2(chordDistance / max(kernelAngularSupport, 0.001))
-            guard kernel > 0 else { continue }
-            // Manual anchors are hard constraints at their exact direction (the
-            // early return above). Give them only a modest interpolation bias so
-            // they do not flatten a broad neighborhood that image refinement
-            // should still be free to fit.
-            let priority = anchorKind(at: index) == .manual ? 2.5 : 1.0
-            let weight = priority * kernel / max(chordDistance * chordDistance, 0.000_001)
-            weightedRadius += weight * values[index]
-            totalWeight += weight
-            // Combining the compact kernels as coverage keeps the blend smooth
-            // where the nearest anchor changes. Taking only the strongest kernel
-            // created Voronoi-like creases and allowed the contour to sag back
-            // toward the original sphere between otherwise good auto anchors.
-            uncoveredFraction *= 1 - kernel
-        }
-        guard totalWeight > 0 else { return fallback }
-        let constrainedRadius = weightedRadius / totalWeight
-        let combinedInfluence = 1 - uncoveredFraction
-        return fallback + (constrainedRadius - fallback) * combinedInfluence
-    }
-
-    private func interpolatedSurfaceDisplacement(
-        at point: SIMD3<Double>
-    ) -> SIMD3<Double> {
-        guard hasAnchorDeformation,
-              anchors.count == kernelAnchorDisplacements.count else {
-            return .zero
-        }
-        var weightedDisplacement = SIMD3<Double>.zero
-        var totalWeight = 0.0
-        var uncoveredFraction = 1.0
-        for index in anchors.indices {
-            let distance = simd_distance(point, anchors[index].vector)
-            if distance < 0.000_001 {
-                return kernelAnchorDisplacements[index]
-            }
-            let kernel = Self.wendlandC2(distance / max(kernelSpatialSupportMM, 0.001))
-            guard kernel > 0 else { continue }
-            let priority = anchorKind(at: index) == .manual ? 2.5 : 1.0
-            let weight = priority * kernel / max(distance * distance, 0.000_001)
-            weightedDisplacement += kernelAnchorDisplacements[index] * weight
-            totalWeight += weight
-            uncoveredFraction *= 1 - kernel
-        }
-        guard totalWeight > 0 else { return .zero }
-        return weightedDisplacement / totalWeight * (1 - uncoveredFraction)
+        return radiusMM
     }
 
     mutating func setSphere(center: SIMD3<Double>, radiusMM: Double) {
@@ -796,9 +915,9 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
         anchorKinds.removeAll()
         anchorBaselinePoints.removeAll()
         voxelField = nil
-        kernelAnchorDirections.removeAll()
         kernelAnchorRadii.removeAll()
-        kernelAnchorDisplacements.removeAll()
+        kernelSurfaceMetric = nil
+        kernelSurfaceFit = nil
         hasAnchorDeformation = false
         volumeMM3 = 4.0 / 3.0 * Double.pi * pow(self.radiusMM, 3)
         modifiedAt = Date()
@@ -818,8 +937,9 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
             rebuildAnchorSurface()
             return index
         } else {
-            let estimatedBaseline = point - interpolatedSurfaceDisplacement(at: point)
-            let baselinePoint = voxelField?.nearestBoundaryPoint(to: estimatedBaseline) ?? point
+            // This is a normal reference, not a material point to be copied
+            // into the edited boundary by an inverse coordinate warp.
+            let baselinePoint = voxelField?.nearestBoundaryPoint(to: point) ?? point
             let promotionDistance = max((voxelField?.spacingMM ?? 0.5) * 4, 2.5)
             if let automaticIndex = anchors.indices
                 .filter({ anchorKinds[$0] == .automatic })
@@ -831,10 +951,8 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
                    anchorBaselinePoints[automaticIndex].vector,
                    baselinePoint
                ) <= promotionDistance {
-                // Promote the nearest scaffold correspondence instead of leaving
-                // a zero-displacement handle behind at the old surface. Keeping
-                // both would permit a duplicated fold between the old and new
-                // boundary positions.
+                // Reuse a nearby visual handle. Automatic handles do not pin
+                // the scalar surface fit or resist a manual edit.
                 anchors[automaticIndex] = MetalStudyROIPoint(point)
                 anchorKinds[automaticIndex] = .manual
                 anchorBaselinePoints[automaticIndex] = MetalStudyROIPoint(baselinePoint)
@@ -875,7 +993,13 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
         let manualAnchors = manualIndices.map { anchors[$0] }
         let boundaryPoints = voxelField?.boundaryPoints() ?? []
         let manualBaselines = manualAnchors.map { anchor in
-            MetalStudyROIPoint(
+            if let probability = voxelField?.probability(at: anchor.vector),
+               abs(probability - 0.5) <= 2.0 / 255.0 {
+                // The solver already enforced this landmark. Do not deform
+                // that result again to chase byte-quantization error.
+                return anchor
+            }
+            return MetalStudyROIPoint(
                 boundaryPoints.min {
                     simd_length_squared($0 - anchor.vector)
                         < simd_length_squared($1 - anchor.vector)
@@ -909,22 +1033,30 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
         modifiedAt = Date()
     }
 
+    mutating func applyPreviewField(_ field: MetalStudyROIVoxelField) {
+        guard field.isValid else { return }
+        voxelField = field
+        // A preview is already deformed. Preserve handle order and avoid
+        // applying the authoring fit to its field a second time.
+        anchorBaselinePoints = anchors
+        rebuildKernelState()
+    }
+
     func implicitValue(at point: SIMD3<Double>) -> Double {
         if let voxelField {
-            let sampledPoint = point - interpolatedSurfaceDisplacement(at: point)
-            guard let probability = voxelField.probability(at: sampledPoint) else { return 1 }
-            return 0.5 - probability
+            let base = 0.5 - (voxelField.probability(at: point) ?? 0)
+            guard let fit = kernelSurfaceFit, let metric = kernelSurfaceMetric else { return base }
+            // Retain probability units for image-guided refinement. Only the
+            // scalar value changes; the sample coordinate is never displaced.
+            return min(max(base + fit.value(at: point) / metric.scale(at: point), -0.5), 0.5)
         }
-        let offset = point - center.vector
-        let distance = simd_length(offset)
-        guard anchors.count == kernelAnchorDirections.count,
-              anchors.count == kernelAnchorRadii.count,
-              anchors.isEmpty == false,
-              distance > 0.000_001 else {
-            return distance - radiusMM
-        }
+        return simd_distance(point, center.vector) - radiusMM + (kernelSurfaceFit?.value(at: point) ?? 0)
+    }
 
-        return distance - surfaceRadius(along: offset / distance)
+    private func metricSurfaceValue(at point: SIMD3<Double>) -> Double {
+        let base = kernelSurfaceMetric?.value(at: point)
+            ?? (simd_distance(point, center.vector) - radiusMM)
+        return base + (kernelSurfaceFit?.value(at: point) ?? 0)
     }
 
     mutating func rebuildDerivedState() {
@@ -937,8 +1069,8 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
 
     /// Adds a sparse, deterministic set of movable boundary landmarks to an
     /// imported voxel mask. The voxel field remains the exact baseline; these
-    /// zero-displacement landmarks localize subsequent manual deformations and
-    /// keep image refinement from replacing the imported shape wholesale.
+    /// automatic landmarks provide visual coverage, not hard shape constraints.
+    /// The imported field remains the shape prior for subsequent refinement.
     @discardableResult
     mutating func seedAutomaticBoundaryScaffoldIfNeeded(targetCount: Int = 96) -> Bool {
         normalizeAnchorKinds()
@@ -1038,10 +1170,22 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
     }
 
     func deformedSurfacePoint(fromBaseline point: SIMD3<Double>) -> SIMD3<Double> {
-        guard hasAnchorDeformation else { return point }
+        guard kernelSurfaceFit != nil else { return point }
         var result = point
-        for _ in 0..<3 {
-            result = point + interpolatedSurfaceDisplacement(at: result)
+        let step = max((voxelField?.spacingMM ?? 0.5) * 0.25, 0.05)
+        for _ in 0..<16 {
+            let value = metricSurfaceValue(at: result)
+            if abs(value) < 1e-6 { break }
+            let dx = SIMD3<Double>(step, 0, 0), dy = SIMD3<Double>(0, step, 0), dz = SIMD3<Double>(0, 0, step)
+            let gradient = SIMD3<Double>(metricSurfaceValue(at: result + dx) - metricSurfaceValue(at: result - dx),
+                                        metricSurfaceValue(at: result + dy) - metricSurfaceValue(at: result - dy),
+                                        metricSurfaceValue(at: result + dz) - metricSurfaceValue(at: result - dz)) / (2 * step)
+            let squared = simd_length_squared(gradient)
+            guard squared > 1e-12 else { break }
+            var correction = gradient * (value / squared)
+            let length = simd_length(correction)
+            if length > 2 { correction *= 2 / length }
+            result -= correction
         }
         return result
     }
@@ -1092,37 +1236,55 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
     }
 
     private mutating func rebuildKernelState() {
-        let count = anchors.count
-        guard count > 0 else {
-            kernelAnchorDirections = []
-            kernelAnchorRadii = []
-            kernelAnchorDisplacements = []
-            kernelSpatialSupportMM = 4
-            hasAnchorDeformation = false
-            kernelAngularSupport = 1
-            supportRadiusMM = max(radiusMM * 0.8, 4)
-            return
-        }
-
-        kernelAnchorDirections = anchors.map {
-            Self.radialDirection(from: center.vector, to: $0.vector)
-        }
         kernelAnchorRadii = anchors.map {
             max(simd_distance(center.vector, $0.vector), 0.5)
         }
-        kernelAnchorDisplacements = anchors.indices.map { index in
-            guard anchorBaselinePoints.indices.contains(index) else { return .zero }
-            return anchors[index].vector - anchorBaselinePoints[index].vector
+        kernelSurfaceFit = nil
+        kernelSurfaceMetric = nil
+        let manualIndices = anchors.indices.filter { anchorKind(at: $0) == .manual }
+        let maximumDisplacement = manualIndices.map { index in
+            anchorBaselinePoints.indices.contains(index)
+                ? simd_distance(anchors[index].vector, anchorBaselinePoints[index].vector) : 0
+        }.max() ?? 0
+        hasAnchorDeformation = !manualIndices.isEmpty && (voxelField == nil || maximumDisplacement > 1e-6)
+        guard hasAnchorDeformation else { return }
+        if let voxelField, voxelField.isValid {
+            kernelSurfaceMetric = MetalStudyROISurfaceMetricCache.shared.metric(for: voxelField)
         }
-        hasAnchorDeformation = kernelAnchorDisplacements.contains {
-            simd_length_squared($0) > 0.05 * 0.05
+        let spacing = voxelField?.spacingMM ?? 0.5
+        let separations = manualIndices.map { index in
+            manualIndices.filter { $0 != index }.map {
+                simd_distance(anchors[index].vector, anchors[$0].vector)
+            }.min() ?? max(radiusMM * 0.25, 4)
         }
-        kernelSpatialSupportMM = Self.preferredSpatialSupport(
-            for: anchorBaselinePoints.map(\.vector),
-            maximumDisplacement: kernelAnchorDisplacements.map { simd_length($0) }.max() ?? 0
-        )
-        kernelAngularSupport = Self.preferredAngularSupport(for: kernelAnchorDirections)
-        supportRadiusMM = max(radiusMM * kernelAngularSupport, 4)
+        let sortedSeparations = separations.sorted()
+        kernelSpatialSupportMM = max(radiusMM * 1.5, sortedSeparations[sortedSeparations.count / 2] * 3,
+                                     maximumDisplacement * 3 + spacing * 4, 4)
+        supportRadiusMM = kernelSpatialSupportMM
+        var points: [SIMD3<Double>] = []
+        var residuals: [Double] = []
+        for (position, index) in manualIndices.enumerated() {
+            let anchor = anchors[index].vector
+            let normal = anchorSurfaceNormal(at: index)
+                ?? Self.radialDirection(from: center.vector, to: anchor)
+            // Boundary value alone permits a tangential zero/pocket. Fit the
+            // inside/outside orientation too, with a shorter stencil when
+            // neighbouring manual points describe a genuinely sharp feature.
+            let offset = max(min(spacing * 0.75, separations[position] * 0.2), 0.02)
+            for sign in [0.0, -1.0, 1.0] {
+                let point = anchor + normal * (sign * offset)
+                let base = kernelSurfaceMetric?.value(at: point)
+                    ?? (simd_distance(point, center.vector) - radiusMM)
+                points.append(point)
+                residuals.append(sign * offset - base)
+            }
+        }
+        kernelSurfaceFit = MetalStudyROISurfaceFit(points: points, residuals: residuals,
+                                                  supportMM: kernelSpatialSupportMM)
+        guard kernelSurfaceFit != nil else { return }
+        for index in anchors.indices where anchorKind(at: index) == .automatic {
+            anchors[index] = MetalStudyROIPoint(deformedSurfacePoint(fromBaseline: anchorBaselinePoints[index].vector))
+        }
     }
 
     private mutating func normalizeAnchorKinds() {
@@ -1189,47 +1351,6 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
         let length = simd_length(offset)
         guard length > 0.000_001 else { return SIMD3<Double>(0, 0, 1) }
         return offset / length
-    }
-
-    private static func preferredAngularSupport(for directions: [SIMD3<Double>]) -> Double {
-        guard directions.count > 1 else { return 1.25 }
-        var nearestDistances: [Double] = []
-        nearestDistances.reserveCapacity(directions.count)
-        for index in directions.indices {
-            var nearest = Double.greatestFiniteMagnitude
-            for otherIndex in directions.indices where otherIndex != index {
-                nearest = min(nearest, simd_distance(directions[index], directions[otherIndex]))
-            }
-            if nearest.isFinite { nearestDistances.append(nearest) }
-        }
-        nearestDistances.sort()
-        let median = nearestDistances[nearestDistances.count / 2]
-        return min(max(median * 3.5, 0.9), 1.5)
-    }
-
-    private static func preferredSpatialSupport(
-        for points: [SIMD3<Double>],
-        maximumDisplacement: Double
-    ) -> Double {
-        guard points.count > 1 else { return max(4, maximumDisplacement + 1) }
-        var nearestDistances: [Double] = []
-        nearestDistances.reserveCapacity(points.count)
-        for index in points.indices {
-            var nearest = Double.greatestFiniteMagnitude
-            for otherIndex in points.indices where otherIndex != index {
-                nearest = min(nearest, simd_distance(points[index], points[otherIndex]))
-            }
-            if nearest.isFinite { nearestDistances.append(nearest) }
-        }
-        nearestDistances.sort()
-        let median = nearestDistances[nearestDistances.count / 2]
-        return min(max(median * 3, maximumDisplacement + median, 2.5), 12)
-    }
-
-    private static func wendlandC2(_ normalizedDistance: Double) -> Double {
-        guard normalizedDistance < 1 else { return 0 }
-        let remainder = 1 - max(normalizedDistance, 0)
-        return pow(remainder, 4) * (4 * normalizedDistance + 1)
     }
 
     static func makeTrackingUID() -> String {
@@ -1353,12 +1474,16 @@ final class MetalStudyROIStore: @unchecked Sendable {
     private var provisionalSphereSelection: UUID?
     private var provisionalAnchorSnapshot: [MetalStudyROI]?
     private var provisionalAnchorIdentifier: UUID?
+    private var provisionalAnchorIndex: Int?
+    private var provisionalAnchorEditedROI: MetalStudyROI?
     private var provisionalAnchorDidMove = false
     private var provisionalTranslationSnapshot: [MetalStudyROI]?
     private var provisionalTranslationIdentifier: UUID?
     private let volumeQueue = DispatchQueue(label: "org.horosproject.horos.metal-roi-volume", qos: .userInitiated)
     private var volumeGenerationByIdentifier: [UUID: Int] = [:]
     private var saveWorkItem: DispatchWorkItem?
+    private var trainingContentByIdentifier: [UUID: MetalStudyROI] = [:]
+    private var trainingRevisionByIdentifier: [UUID: UInt64] = [:]
 
     init(studyInstanceUID: String, restoredROIs: [MetalStudyROI] = []) {
         self.studyInstanceUID = studyInstanceUID
@@ -1368,6 +1493,7 @@ final class MetalStudyROIStore: @unchecked Sendable {
             return restored
         }
         selectedROIIdentifier = rois.first?.id
+        trainingContentByIdentifier = Dictionary(rois.map { ($0.id, $0) }, uniquingKeysWith: { _, current in current })
         for roi in rois where roi.anchors.isEmpty == false {
             scheduleVolumeEstimate(for: roi.id)
         }
@@ -1380,6 +1506,29 @@ final class MetalStudyROIStore: @unchecked Sendable {
 
     var canUndo: Bool { undoStack.isEmpty == false }
     var canRedo: Bool { redoStack.isEmpty == false }
+
+    var hasProvisionalEdits: Bool {
+        provisionalSphereSnapshot != nil || provisionalAnchorSnapshot != nil
+            || provisionalTranslationSnapshot != nil
+    }
+
+    func trainingRevision(for identifier: UUID) -> UInt64 {
+        trainingRevisionByIdentifier[identifier, default: 0]
+    }
+
+    /// Only the effective undo branch, not canceled drags or the redo branch.
+    /// This is bounded session history, not a complete interaction event log.
+    func trainingCorrectionSnapshots(for identifier: UUID) -> [MetalStudyROI] {
+        guard hasProvisionalEdits == false,
+              let current = rois.first(where: { $0.id == identifier }) else { return [] }
+        let candidates = undoStack.compactMap { state in state.first { $0.id == identifier } } + [current]
+        var snapshots: [MetalStudyROI] = []
+        for candidate in candidates {
+            if let previous = snapshots.last, candidate.hasSameTrainingContent(as: previous) { continue }
+            snapshots.append(candidate)
+        }
+        return snapshots
+    }
 
     func select(_ identifier: UUID?) {
         selectedROIIdentifier = identifier
@@ -1560,26 +1709,39 @@ final class MetalStudyROIStore: @unchecked Sendable {
               rois[roiIndex].anchors.indices.contains(anchorIndex) else { return false }
         provisionalAnchorSnapshot = rois
         provisionalAnchorIdentifier = identifier
+        provisionalAnchorIndex = anchorIndex
+        provisionalAnchorEditedROI = rois[roiIndex]
         provisionalAnchorDidMove = false
         return true
     }
 
     func moveAnchor(at anchorIndex: Int, to point: SIMD3<Double>, in identifier: UUID) {
         guard provisionalAnchorIdentifier == identifier,
+              provisionalAnchorIndex == anchorIndex,
+              let baseline = provisionalAnchorSnapshot?.first(where: { $0.id == identifier }),
               let roiIndex = rois.firstIndex(where: { $0.id == identifier }) else { return }
         if provisionalAnchorDidMove == false {
             volumeGenerationByIdentifier[identifier, default: 0] += 1
             provisionalAnchorDidMove = true
         }
-        rois[roiIndex].moveAnchor(at: anchorIndex, to: point)
+        var edited = baseline
+        edited.moveAnchor(at: anchorIndex, to: point)
+        provisionalAnchorEditedROI = edited
+        rois[roiIndex] = edited
         notifyChanged(schedulePersistence: false)
     }
 
     func finishMovingAnchor(in identifier: UUID) {
         guard provisionalAnchorIdentifier == identifier,
               let snapshot = provisionalAnchorSnapshot else { return }
+        if let edited = provisionalAnchorEditedROI,
+           let index = rois.firstIndex(where: { $0.id == identifier }) {
+            rois[index] = edited
+        }
         provisionalAnchorSnapshot = nil
         provisionalAnchorIdentifier = nil
+        provisionalAnchorIndex = nil
+        provisionalAnchorEditedROI = nil
         provisionalAnchorDidMove = false
         if snapshot != rois {
             appendUndoState(snapshot)
@@ -1595,6 +1757,8 @@ final class MetalStudyROIStore: @unchecked Sendable {
         rois = snapshot
         provisionalAnchorSnapshot = nil
         provisionalAnchorIdentifier = nil
+        provisionalAnchorIndex = nil
+        provisionalAnchorEditedROI = nil
         provisionalAnchorDidMove = false
         if needsVolumeEstimate, let identifier {
             scheduleVolumeEstimate(for: identifier)
@@ -1619,36 +1783,6 @@ final class MetalStudyROIStore: @unchecked Sendable {
     ) {
         guard let roiIndex = rois.firstIndex(where: { $0.id == identifier }) else { return }
         pushUndoState()
-        rois[roiIndex].applyImageRefinement(
-            automaticPoints: points,
-            voxelField: voxelField,
-            measuredVolumeMM3: measuredVolumeMM3
-        )
-        notifyChanged(schedulePersistence: true)
-    }
-
-    func applyInteractiveImageRefinement(
-        _ points: [SIMD3<Double>],
-        voxelField: MetalStudyROIVoxelField,
-        to identifier: UUID
-    ) {
-        guard provisionalAnchorIdentifier == identifier,
-              let roiIndex = rois.firstIndex(where: { $0.id == identifier }) else { return }
-        rois[roiIndex].applyImageRefinement(
-            automaticPoints: points,
-            voxelField: voxelField,
-            updateVolume: false
-        )
-        notifyChanged(schedulePersistence: false)
-    }
-
-    func applyAutomaticImageRefinement(
-        _ points: [SIMD3<Double>],
-        voxelField: MetalStudyROIVoxelField,
-        measuredVolumeMM3: Double,
-        to identifier: UUID
-    ) {
-        guard let roiIndex = rois.firstIndex(where: { $0.id == identifier }) else { return }
         rois[roiIndex].applyImageRefinement(
             automaticPoints: points,
             voxelField: voxelField,
@@ -1778,6 +1912,16 @@ final class MetalStudyROIStore: @unchecked Sendable {
     }
 
     private func notifyChanged(schedulePersistence: Bool) {
+        let liveIdentifiers = Set(rois.map(\.id))
+        for identifier in Array(trainingContentByIdentifier.keys) where !liveIdentifiers.contains(identifier) {
+            trainingContentByIdentifier.removeValue(forKey: identifier)
+            trainingRevisionByIdentifier[identifier, default: 0] &+= 1
+        }
+        for roi in rois {
+            if let previous = trainingContentByIdentifier[roi.id], roi.hasSameTrainingContent(as: previous) { continue }
+            trainingRevisionByIdentifier[roi.id, default: 0] &+= 1
+            trainingContentByIdentifier[roi.id] = roi
+        }
         revision &+= 1
         didChange?()
         NotificationCenter.default.post(
@@ -1790,7 +1934,7 @@ final class MetalStudyROIStore: @unchecked Sendable {
         let workItem = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.saveWorkItem = nil
-            self.persistenceHandler?(self.rois)
+            self.persistenceHandler?(self.persistenceSnapshot)
         }
         saveWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: workItem)
@@ -1800,7 +1944,12 @@ final class MetalStudyROIStore: @unchecked Sendable {
         guard saveWorkItem != nil else { return }
         saveWorkItem?.cancel()
         saveWorkItem = nil
-        persistenceHandler?(rois)
+        persistenceHandler?(persistenceSnapshot)
+    }
+
+    private var persistenceSnapshot: [MetalStudyROI] {
+        provisionalAnchorSnapshot ?? provisionalSphereSnapshot
+            ?? provisionalTranslationSnapshot ?? rois
     }
 }
 
@@ -1813,7 +1962,20 @@ struct MetalStudyROIRefinementResult: Sendable {
     let maximumDisplacementMM: Double
 }
 
+struct MetalStudyROIRefinementProgress: Sendable {
+    let roiIdentifier: UUID
+    let acceptedPass: Int
+    let maximumPasses: Int
+    let voxelField: MetalStudyROIVoxelField
+    let volumeMM3: Double
+}
+
 private final class MetalStudyROIGPUSolver: @unchecked Sendable {
+    struct BoundaryPin {
+        let indices: [Int]
+        let weights: [Float]
+    }
+
     final class EdgeBuffers: @unchecked Sendable {
         let count: Int
         fileprivate let x: MTLBuffer
@@ -1834,6 +1996,9 @@ private final class MetalStudyROIGPUSolver: @unchecked Sendable {
         fileprivate let fixed: MTLBuffer
         fileprivate let initial: MTLBuffer
         fileprivate let phaseUniforms: MTLBuffer
+        fileprivate let fairingLaplacian: MTLBuffer
+        fileprivate let fairingNext: MTLBuffer
+        fileprivate let fairingAdaptivity: MTLBuffer
         fileprivate let commandBuffer: MTL4CommandBuffer
         fileprivate let allocator: MTL4CommandAllocator
         fileprivate let arguments: MTL4ArgumentTable
@@ -1846,12 +2011,15 @@ private final class MetalStudyROIGPUSolver: @unchecked Sendable {
         fileprivate init?(count: Int, device: MTLDevice) {
             let byteCount = count * MemoryLayout<Float>.stride
             let descriptor = MTL4ArgumentTableDescriptor()
-            descriptor.maxBufferBindCount = 7
+            descriptor.maxBufferBindCount = 10
             descriptor.initializeBindings = true
             guard let probability = device.makeBuffer(length: byteCount, options: .storageModeShared),
                   let fixed = device.makeBuffer(length: byteCount, options: .storageModeShared),
                   let initial = device.makeBuffer(length: byteCount, options: .storageModeShared),
                   let phaseUniforms = device.makeBuffer(length: 512, options: .storageModeShared),
+                  let fairingLaplacian = device.makeBuffer(length: byteCount, options: .storageModeShared),
+                  let fairingNext = device.makeBuffer(length: byteCount, options: .storageModeShared),
+                  let fairingAdaptivity = device.makeBuffer(length: byteCount, options: .storageModeShared),
                   let commandBuffer = device.makeCommandBuffer(),
                   let allocator = device.makeCommandAllocator(),
                   let arguments = try? device.makeArgumentTable(descriptor: descriptor),
@@ -1863,6 +2031,9 @@ private final class MetalStudyROIGPUSolver: @unchecked Sendable {
             self.fixed = fixed
             self.initial = initial
             self.phaseUniforms = phaseUniforms
+            self.fairingLaplacian = fairingLaplacian
+            self.fairingNext = fairingNext
+            self.fairingAdaptivity = fairingAdaptivity
             self.commandBuffer = commandBuffer
             self.allocator = allocator
             self.arguments = arguments
@@ -1879,22 +2050,39 @@ private final class MetalStudyROIGPUSolver: @unchecked Sendable {
         var padding: UInt32 = 0
     }
 
+    private struct FairingUniforms {
+        var dimensions: SIMD3<UInt32>
+        var voxelCount: UInt32
+        var membraneWeight: Float = 0.12
+        var bendingWeight: Float = 0.02
+        var fidelityWeight: Float = 0.25
+        var timeStep: Float = 0.04
+        var volumeBias: Float = 0
+        var padding: SIMD2<UInt32> = .zero
+    }
+
     static let shared: MetalStudyROIGPUSolver? = MetalStudyROIGPUSolver()
 
     private let device: MTLDevice
     private let commandQueue: MTL4CommandQueue
     private let pipeline: MTLComputePipelineState
+    private let fairingLaplacianPipeline: MTLComputePipelineState
+    private let fairingStepPipeline: MTLComputePipelineState
 
     private init?() {
         guard let device = MTLCreateSystemDefaultDevice(),
               let commandQueue = device.makeMTL4CommandQueue(),
               let pipelines = try? MetalPipelineCache.shared(for: device),
-              let pipeline = try? pipelines.computePipeline(function: "metalStudyROIRedBlackRelaxation") else {
+              let pipeline = try? pipelines.computePipeline(function: "metalStudyROIRedBlackRelaxation"),
+              let fairingLaplacianPipeline = try? pipelines.computePipeline(function: "metalStudyROIFairingLaplacian"),
+              let fairingStepPipeline = try? pipelines.computePipeline(function: "metalStudyROIFairingStep") else {
             return nil
         }
         self.device = device
         self.commandQueue = commandQueue
         self.pipeline = pipeline
+        self.fairingLaplacianPipeline = fairingLaplacianPipeline
+        self.fairingStepPipeline = fairingStepPipeline
     }
 
     func makeEdgeBuffers(
@@ -1946,8 +2134,7 @@ private final class MetalStudyROIGPUSolver: @unchecked Sendable {
     func solve(
         dimensions: MetalStudyROIGridDimensions,
         fixedValues: [Float],
-        initialValues: [Float]?,
-        reuseProbability: Bool,
+        initialValues: [Float],
         priorWeight: Float,
         edgeBuffers: EdgeBuffers,
         workspace: Workspace,
@@ -1958,12 +2145,9 @@ private final class MetalStudyROIGPUSolver: @unchecked Sendable {
         let count = dimensions.voxelCount
         guard count > 0,
               fixedValues.count == count,
+              initialValues.count == count,
               edgeBuffers.count == count,
               workspace.count == count else { return false }
-        if reuseProbability == false,
-           initialValues?.count != count {
-            return false
-        }
         let commandBuffer = workspace.commandBuffer
         let arguments = workspace.arguments
         workspace.allocator.reset()
@@ -1975,17 +2159,11 @@ private final class MetalStudyROIGPUSolver: @unchecked Sendable {
             withExtendedLifetime((self, workspace, edgeBuffers)) {}
         }
 
-        // The workspace belongs to the prepared image/ROI pair. Reusing these
-        // shared buffers removes three full-volume Metal allocations from every
-        // drag preview while still beginning each solve from its warm solution.
+        // Reuse the prepared image/ROI workspace, but initialize each pass from
+        // the caller's last accepted probabilities, never leftover scratch data.
         copy(fixedValues, to: workspace.fixed)
-        let byteCount = count * MemoryLayout<Float>.stride
-        if reuseProbability {
-            copy(workspace.probability, to: workspace.initial, byteCount: byteCount)
-        } else if let initialValues {
-            copy(initialValues, to: workspace.probability)
-            copy(initialValues, to: workspace.initial)
-        }
+        copy(initialValues, to: workspace.probability)
+        copy(initialValues, to: workspace.initial)
 
         let threadWidth = max(
             min(pipeline.threadExecutionWidth, pipeline.maxTotalThreadsPerThreadgroup),
@@ -2001,7 +2179,7 @@ private final class MetalStudyROIGPUSolver: @unchecked Sendable {
             ),
             voxelCount: UInt32(count),
             priorWeight: max(priorWeight, 0),
-            relaxation: 1.35,
+            relaxation: 0.5,
             phase: 0
         )
 
@@ -2080,10 +2258,230 @@ private final class MetalStudyROIGPUSolver: @unchecked Sendable {
         }
         return (bytes, insideCount)
     }
+
+    /// Project the actual trilinear boundary equations, not rounded voxel pins.
+    /// All rows have target 0.5, so closely spaced anchors are not merged or moved.
+    func projectBoundaryPins(_ pins: [BoundaryPin], in workspace: Workspace) -> Bool {
+        precondition(!Thread.isMainThread)
+        let values = workspace.probability.contents().bindMemory(to: Float.self, capacity: workspace.count)
+        guard pins.allSatisfy({ pin in
+            !pin.indices.isEmpty && pin.indices.count == pin.weights.count
+                && pin.indices.allSatisfy { $0 >= 0 && $0 < workspace.count }
+                && pin.weights.allSatisfy { $0.isFinite && $0 > 0 }
+        }) else { return false }
+        for _ in 0..<128 {
+            for pin in pins {
+                let value = zip(pin.indices, pin.weights).reduce(Float(0)) { $0 + values[$1.0] * $1.1 }
+                let residual: Float = 0.5 - value
+                guard residual.isFinite else { return false }
+                if abs(residual) <= 0.000_1 { continue }
+                let denominator = zip(pin.indices, pin.weights).reduce(Float(0)) { sum, entry in
+                    let movable = residual > 0 ? values[entry.0] < 1 : values[entry.0] > 0
+                    return sum + (movable ? entry.1 * entry.1 : 0)
+                }
+                guard denominator > 0 else { return false }
+                for (index, weight) in zip(pin.indices, pin.weights) {
+                    let movable = residual > 0 ? values[index] < 1 : values[index] > 0
+                    if movable {
+                        values[index] = min(max(values[index] + residual * weight / denominator, 0), 1)
+                    }
+                }
+            }
+            let maximumError = pins.reduce(Float(0)) { error, pin in
+                let value = zip(pin.indices, pin.weights).reduce(Float(0)) { $0 + values[$1.0] * $1.1 }
+                return max(error, abs(value - 0.5))
+            }
+            if maximumError <= 0.000_5 { return true }
+        }
+        return pins.allSatisfy { pin in
+            let value = zip(pin.indices, pin.weights).reduce(Float(0)) { $0 + values[$1.0] * $1.1 }
+            return value.isFinite && abs(value - 0.5) <= 0.001
+        }
+    }
+
+    /// Membrane/thin-plate energy minimization in the free surface band.
+    /// The caller supplies fixed samples, including all manual pin supports.
+    func relaxSurface(
+        dimensions: MetalStudyROIGridDimensions,
+        spacingMM: Double,
+        fixedValues: [Float],
+        adaptivity: [Float],
+        desiredVolume: Float,
+        edgeBuffers: EdgeBuffers,
+        workspace: Workspace
+    ) -> Bool {
+        precondition(!Thread.isMainThread)
+        let count = dimensions.voxelCount
+        guard count == workspace.count, fixedValues.count == count,
+              adaptivity.count == count, edgeBuffers.count == count,
+              desiredVolume.isFinite, spacingMM.isFinite, spacingMM >= 0.5 else { return false }
+        copy(fixedValues, to: workspace.fixed)
+        copy(adaptivity, to: workspace.fairingAdaptivity)
+        let byteCount = count * MemoryLayout<Float>.stride
+        copy(workspace.probability, to: workspace.initial, byteCount: byteCount)
+        let buffers = [workspace.probability, workspace.fixed, workspace.initial,
+                       edgeBuffers.x, edgeBuffers.y, edgeBuffers.z, workspace.phaseUniforms,
+                       workspace.fairingLaplacian, workspace.fairingNext, workspace.fairingAdaptivity]
+        for (index, buffer) in buffers.enumerated() {
+            workspace.residency.addAllocation(buffer)
+            workspace.arguments.setAddress(buffer.gpuAddress, index: index)
+        }
+        defer {
+            workspace.residency.removeAllAllocations()
+            workspace.residency.commit()
+            workspace.feedback = nil
+            withExtendedLifetime((self, workspace, edgeBuffers)) {}
+        }
+        let freeCount = max(fixedValues.filter { !$0.isFinite }.count, 1)
+        let values = workspace.probability.contents().bindMemory(to: Float.self, capacity: count)
+        let fixed = workspace.fixed.contents().bindMemory(to: Float.self, capacity: count)
+        let threadWidth = max(min(fairingStepPipeline.threadExecutionWidth,
+                                  min(fairingStepPipeline.maxTotalThreadsPerThreadgroup,
+                                      fairingLaplacianPipeline.maxTotalThreadsPerThreadgroup)), 1)
+        let threads = MTLSize(width: count, height: 1, depth: 1)
+        let group = MTLSize(width: threadWidth, height: 1, depth: 1)
+        // One short fairing batch per outer boundary-adjustment iteration.
+        let batchCount = 1
+        for _ in 0..<batchCount {
+            let batchStartedAt = MetalPerformanceTrace.begin()
+            var volume: Float = 0
+            for index in 0..<count {
+                if fixed[index].isFinite { values[index] = fixed[index] }
+                guard values[index].isFinite else { return false }
+                volume += values[index]
+            }
+            var uniforms = FairingUniforms(
+                dimensions: SIMD3<UInt32>(UInt32(dimensions.x), UInt32(dimensions.y), UInt32(dimensions.z)),
+                voxelCount: UInt32(count)
+            )
+            let spacingSquared = Float(spacingMM * spacingMM)
+            uniforms.membraneWeight /= spacingSquared
+            uniforms.bendingWeight /= spacingSquared * spacingSquared
+            // Scale the physical operators, then bound the graph Hessian
+            // (||L|| <= 12) so these two short steps remain stable on fine grids.
+            let bound = 12 * uniforms.membraneWeight + 144 * uniforms.bendingWeight
+                + 9 * uniforms.fidelityWeight + 0.08
+            uniforms.timeStep = min(uniforms.timeStep, 0.9 / bound)
+            let batchSteps = 2
+            // Huber-limited volume penalty; it must not overpower user landmarks.
+            uniforms.volumeBias = min(max(0.08 * (volume - desiredVolume) / Float(freeCount), -0.08), 0.08)
+            precondition(MemoryLayout<FairingUniforms>.stride <= 256)
+            workspace.phaseUniforms.contents().storeBytes(of: uniforms, as: FairingUniforms.self)
+            workspace.allocator.reset()
+            workspace.feedback = nil
+            workspace.commandBuffer.beginCommandBuffer(allocator: workspace.allocator)
+            guard let encoder = workspace.commandBuffer.makeComputeCommandEncoder() else {
+                workspace.commandBuffer.endCommandBuffer()
+                return false
+            }
+            encoder.label = "roi.surface-fairing"
+            encoder.setArgumentTable(workspace.arguments)
+            // Jacobi ping-pong is essential: bending couples same-parity voxels.
+            for sweep in 0..<batchSteps {
+                let current = sweep.isMultiple(of: 2) ? workspace.probability : workspace.fairingNext
+                let next = sweep.isMultiple(of: 2) ? workspace.fairingNext : workspace.probability
+                workspace.arguments.setAddress(current.gpuAddress, index: 0)
+                workspace.arguments.setAddress(next.gpuAddress, index: 8)
+                encoder.setComputePipelineState(fairingLaplacianPipeline)
+                encoder.dispatchThreads(threadsPerGrid: threads, threadsPerThreadgroup: group)
+                encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch,
+                                visibilityOptions: .device)
+                encoder.setComputePipelineState(fairingStepPipeline)
+                encoder.dispatchThreads(threadsPerGrid: threads, threadsPerThreadgroup: group)
+                encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch,
+                                visibilityOptions: .device)
+            }
+            encoder.endEncoding()
+            workspace.residency.commit()
+            workspace.commandBuffer.useResidencySet(workspace.residency)
+            workspace.commandBuffer.endCommandBuffer()
+            let options = MTL4CommitOptions()
+            options.addFeedbackHandler { [workspace] feedback in
+                workspace.feedback = feedback
+                workspace.completion.signal()
+            }
+            let submittedAt = MetalPerformanceTrace.begin()
+            commandQueue.commit([workspace.commandBuffer], options: options)
+            let waitStartedAt = MetalPerformanceTrace.begin()
+            workspace.completion.wait()
+            guard let feedback = workspace.feedback, feedback.error == nil else { return false }
+            MetalPerformanceTrace.completed(feedback, operation: "roi.surface-fairing", since: batchStartedAt,
+                                            submittedAt: submittedAt, waitStartedAt: waitStartedAt)
+        }
+        return true
+    }
+
+    func initializeProbabilities(_ values: [Float], in workspace: Workspace) -> Bool {
+        precondition(!Thread.isMainThread)
+        guard values.count == workspace.count,
+              values.allSatisfy({ $0.isFinite && (0...1).contains($0) }) else { return false }
+        copy(values, to: workspace.probability)
+        return true
+    }
+
+    func probabilities(in workspace: Workspace) -> [Float] {
+        precondition(!Thread.isMainThread)
+        let values = workspace.probability.contents().bindMemory(to: Float.self, capacity: workspace.count)
+        return Array(UnsafeBufferPointer(start: values, count: workspace.count))
+    }
+
+    func boundaryEnergy(
+        _ probabilities: [UInt8],
+        reference: [UInt8],
+        dimensions: MetalStudyROIGridDimensions,
+        edgeBuffers: EdgeBuffers
+    ) -> Double? {
+        precondition(!Thread.isMainThread)
+        let count = dimensions.voxelCount
+        guard probabilities.count == count, reference.count == count, edgeBuffers.count == count else { return nil }
+        let xEdges = edgeBuffers.x.contents().bindMemory(to: Float.self, capacity: count)
+        let yEdges = edgeBuffers.y.contents().bindMemory(to: Float.self, capacity: count)
+        let zEdges = edgeBuffers.z.contents().bindMemory(to: Float.self, capacity: count)
+        let width = dimensions.x, height = dimensions.y, plane = width * height
+        var energy = 0.0
+        for z in 0..<dimensions.z {
+            for y in 0..<height {
+                for x in 0..<width {
+                    let index = (z * height + y) * width + x
+                    let value = Double(probabilities[index]) / 255
+                    let priorDifference = value - Double(reference[index]) / 255
+                    // Same prior weight (2.0) as the conservative walker.
+                    energy += priorDifference * priorDifference
+                    if x + 1 < width {
+                        let difference = value - Double(probabilities[index + 1]) / 255
+                        energy += 0.5 * Double(xEdges[index]) * difference * difference
+                    }
+                    if y + 1 < height {
+                        let difference = value - Double(probabilities[index + width]) / 255
+                        energy += 0.5 * Double(yEdges[index]) * difference * difference
+                    }
+                    if z + 1 < dimensions.z {
+                        let difference = value - Double(probabilities[index + plane]) / 255
+                        energy += 0.5 * Double(zEdges[index]) * difference * difference
+                    }
+                }
+            }
+        }
+        return energy.isFinite ? energy : nil
+    }
+
+    func restoreProbabilities(_ probabilities: Data, in workspace: Workspace) -> Bool {
+        precondition(!Thread.isMainThread)
+        guard probabilities.count == workspace.count else { return false }
+        let destination = workspace.probability.contents().bindMemory(to: Float.self, capacity: workspace.count)
+        probabilities.withUnsafeBytes { bytes in
+            let source = bytes.bindMemory(to: UInt8.self)
+            for index in 0..<workspace.count {
+                destination[index] = Float(source[index]) / 255
+            }
+        }
+        return true
+    }
 }
 
 final class MetalStudyROIRefinementRequest: @unchecked Sendable {
     private(set) var failureDetail: String?
+    private(set) var acceptedIterationCount = 0
 
     private func fail<T>(_ detail: String) -> T? {
         failureDetail = detail
@@ -2225,18 +2623,15 @@ final class MetalStudyROIRefinementRequest: @unchecked Sendable {
     private let roi: MetalStudyROI
     private let pixList: [DCMPix]
     private let canonicalToSeriesWorld: simd_float4x4
-    private let preservesEstablishedBoundary: Bool
 
     init(
         roi: MetalStudyROI,
         pixList: [DCMPix],
-        canonicalToSeriesWorld: simd_float4x4,
-        preservesEstablishedBoundary: Bool
+        canonicalToSeriesWorld: simd_float4x4
     ) {
         self.roi = roi
         self.pixList = pixList
         self.canonicalToSeriesWorld = canonicalToSeriesWorld
-        self.preservesEstablishedBoundary = preservesEstablishedBoundary
     }
 
     private struct RandomWalkerGrid {
@@ -2245,6 +2640,17 @@ final class MetalStudyROIRefinementRequest: @unchecked Sendable {
         let spacing: Double
         let intensities: [Float]
         let valid: [Bool]
+
+        func forEachNeighbor(of index: Int, _ body: (Int) -> Void) {
+            let c = coordinate(for: index)
+            if c.x > 0 { body(index - 1) }
+            if c.x + 1 < dimensions.x { body(index + 1) }
+            if c.y > 0 { body(index - dimensions.x) }
+            if c.y + 1 < dimensions.y { body(index + dimensions.x) }
+            let plane = dimensions.x * dimensions.y
+            if c.z > 0 { body(index - plane) }
+            if c.z + 1 < dimensions.z { body(index + plane) }
+        }
 
         var voxelCount: Int { dimensions.voxelCount }
 
@@ -2264,51 +2670,6 @@ final class MetalStudyROIRefinementRequest: @unchecked Sendable {
             origin + SIMD3<Double>(Double(x), Double(y), Double(z)) * spacing
         }
 
-        func nearestIndex(to point: SIMD3<Double>) -> Int? {
-            let coordinate = (point - origin) / spacing
-            let x = Int(coordinate.x.rounded())
-            let y = Int(coordinate.y.rounded())
-            let z = Int(coordinate.z.rounded())
-            guard x >= 0, y >= 0, z >= 0,
-                  x < dimensions.x, y < dimensions.y, z < dimensions.z else { return nil }
-            return index(x: x, y: y, z: z)
-        }
-
-        func intensity(at point: SIMD3<Double>) -> Double? {
-            let coordinate = (point - origin) / spacing
-            guard coordinate.x >= 0, coordinate.y >= 0, coordinate.z >= 0,
-                  coordinate.x <= Double(dimensions.x - 1),
-                  coordinate.y <= Double(dimensions.y - 1),
-                  coordinate.z <= Double(dimensions.z - 1) else { return nil }
-
-            let x0 = Int(floor(coordinate.x))
-            let y0 = Int(floor(coordinate.y))
-            let z0 = Int(floor(coordinate.z))
-            let x1 = min(x0 + 1, dimensions.x - 1)
-            let y1 = min(y0 + 1, dimensions.y - 1)
-            let z1 = min(z0 + 1, dimensions.z - 1)
-            let corners = [
-                index(x: x0, y: y0, z: z0), index(x: x1, y: y0, z: z0),
-                index(x: x0, y: y1, z: z0), index(x: x1, y: y1, z: z0),
-                index(x: x0, y: y0, z: z1), index(x: x1, y: y0, z: z1),
-                index(x: x0, y: y1, z: z1), index(x: x1, y: y1, z: z1),
-            ]
-            guard corners.allSatisfy({ valid[$0] }) else { return nil }
-
-            let fx = coordinate.x - Double(x0)
-            let fy = coordinate.y - Double(y0)
-            let fz = coordinate.z - Double(z0)
-            func value(_ x: Int, _ y: Int, _ z: Int) -> Double {
-                Double(intensities[index(x: x, y: y, z: z)])
-            }
-            let c00 = value(x0, y0, z0) * (1 - fx) + value(x1, y0, z0) * fx
-            let c10 = value(x0, y1, z0) * (1 - fx) + value(x1, y1, z0) * fx
-            let c01 = value(x0, y0, z1) * (1 - fx) + value(x1, y0, z1) * fx
-            let c11 = value(x0, y1, z1) * (1 - fx) + value(x1, y1, z1) * fx
-            let c0 = c00 * (1 - fy) + c10 * fy
-            let c1 = c01 * (1 - fy) + c11 * fy
-            return c0 * (1 - fz) + c1 * fz
-        }
     }
 
     private struct RandomWalkerEdges {
@@ -2320,6 +2681,7 @@ final class MetalStudyROIRefinementRequest: @unchecked Sendable {
     private struct RandomWalkerFieldResult {
         let field: MetalStudyROIVoxelField
         let insideVoxelCount: Int
+        let referenceInsideVoxelCount: Int
 
         var volumeMM3: Double {
             Double(insideVoxelCount)
@@ -2333,8 +2695,7 @@ final class MetalStudyROIRefinementRequest: @unchecked Sendable {
         final class ROIState: @unchecked Sendable {
             let lock = NSLock()
             let workspace: MetalStudyROIGPUSolver.Workspace
-            var hasWarmSolution = false
-            var previewConstraintBase: [Float]?
+            var solutionGeneration: UInt64 = 0
 
             init(workspace: MetalStudyROIGPUSolver.Workspace) {
                 self.workspace = workspace
@@ -2372,16 +2733,32 @@ final class MetalStudyROIRefinementRequest: @unchecked Sendable {
         }
     }
 
+    private struct SourceFrameIdentity: Hashable {
+        let fileRevisionKey: String
+        let frameNumber: Int
+    }
+
+    private struct PreparationCacheKey: Hashable {
+        let frames: [SourceFrameIdentity]
+        let centerX: Double
+        let centerY: Double
+        let centerZ: Double
+        let halfExtent: Double
+        let transform: [Float]
+    }
+
     private static let preparationCacheLock = NSLock()
-    private static var preparationCache: [String: PreparedRandomWalkerData] = [:]
-    private static var preparationCacheOrder: [String] = []
+    private static var preparationCache: [PreparationCacheKey: PreparedRandomWalkerData] = [:]
+    private static var preparationCacheOrder: [PreparationCacheKey] = []
 
     private func preparedRandomWalkerData() -> PreparedRandomWalkerData? {
         let requestedHalfExtent = max(roi.conservativeBoundingRadiusMM + 10, 12)
         // Five-millimetre buckets keep a drag inside the same prepared volume.
         // A new volume is prepared only if the edited ROI approaches its edge.
         let halfExtent = ceil(requestedHalfExtent / 5) * 5
-        let key = preparationCacheKey(halfExtent: halfExtent)
+        guard let key = preparationCacheKey(halfExtent: halfExtent) else {
+            return fail("One or more source image files are unavailable for refinement.")
+        }
         Self.preparationCacheLock.lock()
         if let cached = Self.preparationCache[key] {
             Self.preparationCacheLock.unlock()
@@ -2407,6 +2784,9 @@ final class MetalStudyROIRefinementRequest: @unchecked Sendable {
             grid: grid,
             gpuEdgeBuffers: gpuEdgeBuffers
         )
+        guard preparationCacheKey(halfExtent: halfExtent) == key else {
+            return fail("The source images changed during refinement preparation. Please try again.")
+        }
         Self.preparationCacheLock.lock()
         Self.preparationCache[key] = prepared
         Self.preparationCacheOrder.removeAll { $0 == key }
@@ -2419,30 +2799,44 @@ final class MetalStudyROIRefinementRequest: @unchecked Sendable {
         return prepared
     }
 
-    private func preparationCacheKey(halfExtent: Double) -> String {
-        let paths = pixList.compactMap(\.srcFile)
+    private func preparationCacheKey(halfExtent: Double) -> PreparationCacheKey? {
+        guard pixList.isEmpty == false else { return nil }
+        var frames: [SourceFrameIdentity] = []
+        frames.reserveCapacity(pixList.count)
+        var revisions: [String: SwiftDICOMFileRevision] = [:]
+        for pix in pixList {
+            guard let path = pix.srcFile?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  path.isEmpty == false,
+                  let revision = revisions[path] ?? SwiftDICOMFileRevision(contentsOfFile: path) else {
+                return nil
+            }
+            revisions[path] = revision
+            frames.append(SourceFrameIdentity(
+                fileRevisionKey: revision.cacheKey,
+                frameNumber: max(Int(pix.frameNo), 0)
+            ))
+        }
         let columns = canonicalToSeriesWorld.columns
-        let matrixValues = [
+        let matrixValues: [Float] = [
             columns.0.x, columns.0.y, columns.0.z, columns.0.w,
             columns.1.x, columns.1.y, columns.1.z, columns.1.w,
             columns.2.x, columns.2.y, columns.2.z, columns.2.w,
             columns.3.x, columns.3.y, columns.3.z, columns.3.w,
-        ].map { String(format: "%.5f", Double($0)) }.joined(separator: ",")
-        return [
-            paths.first ?? "",
-            paths.last ?? "",
-            String(pixList.count),
-            String(format: "%.2f,%.2f,%.2f", roi.center.x, roi.center.y, roi.center.z),
-            String(format: "%.1f", halfExtent),
-            matrixValues,
-        ].joined(separator: "|")
+        ]
+        return PreparationCacheKey(
+            frames: frames,
+            centerX: roi.center.x,
+            centerY: roi.center.y,
+            centerZ: roi.center.z,
+            halfExtent: halfExtent,
+            transform: matrixValues
+        )
     }
 
     private func randomWalkerField(
         prepared: PreparedRandomWalkerData,
         sweepCount: Int,
-        preview: Bool,
-        reusePreparedConstraints: Bool
+        onAcceptedPass: (@Sendable (MetalStudyROIRefinementProgress) -> Bool)?
     ) -> RandomWalkerFieldResult? {
         let grid = prepared.grid
         guard let solver = MetalStudyROIGPUSolver.shared,
@@ -2452,93 +2846,123 @@ final class MetalStudyROIRefinementRequest: @unchecked Sendable {
         state.lock.lock()
         defer { state.lock.unlock() }
 
-        let constraintBase: [Float]
-        if (preview || reusePreparedConstraints),
-           let cached = state.previewConstraintBase {
-            constraintBase = cached
-        } else {
-            constraintBase = randomWalkerConstraintBase(grid: grid)
-            state.previewConstraintBase = constraintBase
+        // Re-sample the actual authored surface, including edits on top of a
+        // voxel field. Matching old field bytes alone is not a valid warm start.
+        state.solutionGeneration &+= 1
+        let solutionGeneration = state.solutionGeneration
+        guard let pins = boundaryPins(grid: grid) else {
+            return fail("A manual landmark is outside the usable image volume.")
         }
-        var fixedValues = constraintBase
-        let preservesEstablishedBoundary = self.preservesEstablishedBoundary
-            || state.hasWarmSolution
-            || roi.manualAnchorCount > 0
-        applyAnchorRandomWalkerConstraints(
-            grid: grid,
-            preservesEstablishedBoundary: preservesEstablishedBoundary,
-            to: &fixedValues
-        )
-        guard fixedValues.contains(where: { $0 >= 0.99 }),
-              fixedValues.contains(where: { $0 == 0 }) else {
-            return fail("The ROI did not provide both interior and exterior refinement constraints.")
+        let source = initialProbabilities(grid: grid)
+        guard solver.initializeProbabilities(source, in: state.workspace),
+              solver.projectBoundaryPins(pins, in: state.workspace) else {
+            return fail("The current surface could not be sampled while preserving its manual landmarks.")
         }
-
-        // The hard landmark patch carries the edited boundary into the solve.
-        // Preserve the prior field everywhere else so an explicit refinement
-        // cannot jump wholesale to a stronger parallel tissue edge.
-        let reusesWarmSolution = state.hasWarmSolution
-        let initial = reusesWarmSolution ? nil : initialProbabilities(grid: grid)
-        guard solveRandomWalker(
-            grid: grid,
-            edgeBuffers: prepared.gpuEdgeBuffers,
-            workspace: state.workspace,
-            fixedValues: &fixedValues,
-            initial: initial,
-            reuseProbability: reusesWarmSolution,
-            priorWeight: preservesEstablishedBoundary ? 0.5 : 0.000_01,
-            sweepCount: sweepCount
-        ) else {
-            return fail("The Metal probability solver did not complete successfully.")
+        func field(_ bytes: [UInt8]) -> MetalStudyROIVoxelField {
+            MetalStudyROIVoxelField(dimensions: grid.dimensions, origin: MetalStudyROIPoint(grid.origin),
+                                   spacingMM: grid.spacing, probabilities: Data(bytes))
         }
-        state.hasWarmSolution = true
-
-        var (bytes, insideCount) = solver.quantizedProbabilities(in: state.workspace)
-        if preview == false {
-            retainCenterConnectedForeground(in: &bytes, grid: grid)
-            insideCount = bytes.lazy.filter { $0 >= 128 }.count
+        let (reference, referenceCount) = solver.quantizedProbabilities(in: state.workspace)
+        guard referenceCount >= 8, referenceCount < max(Int(Double(prepared.validVoxelCount) * 0.9), 9),
+              manualLandmarksPreserved(in: field(reference)) else {
+            return fail("The current surface cannot be represented on the refinement grid without changing a manual landmark. No adjustment was applied.")
         }
-        guard insideCount >= 8,
-              insideCount < max(Int(Double(prepared.validVoxelCount) * 0.9), 9) else {
-            return fail("The solved foreground was empty or occupied nearly the entire usable crop.")
+        let baselineValues = reference.map { Float($0) / 255 }
+        let fairing = surfaceFairingData(reference: reference, grid: grid,
+                                        bandWidthMM: max(1.0, grid.spacing))
+        var fixedValues = fairing.fixed
+        // Freeze the entire trilinear support, not just the point equation.
+        // Neither diffusion, fairing, damping nor cleanup may move these bytes.
+        for pin in pins {
+            for index in pin.indices { fixedValues[index] = baselineValues[index] }
         }
-        return RandomWalkerFieldResult(
-            field: MetalStudyROIVoxelField(
-                dimensions: grid.dimensions,
-                origin: MetalStudyROIPoint(grid.origin),
-                spacingMM: grid.spacing,
-                probabilities: Data(bytes)
-            ),
-            insideVoxelCount: insideCount
-        )
-    }
-
-    private func retainCenterConnectedForeground(
-        in probabilities: inout [UInt8],
-        grid: RandomWalkerGrid
-    ) {
-        guard probabilities.count == grid.voxelCount else { return }
-        var seed = grid.nearestIndex(to: roi.center.vector)
-        if let candidate = seed, probabilities[candidate] < 128 {
-            seed = nil
+        var acceptedBytes = reference
+        var acceptedValues = baselineValues
+        var insideCount = referenceCount
+        guard var acceptedEnergy = solver.boundaryEnergy(reference, reference: reference,
+                                                         dimensions: grid.dimensions, edgeBuffers: prepared.gpuEdgeBuffers) else {
+            return fail("The boundary energy could not be evaluated.")
         }
-        if seed == nil {
-            var nearestDistanceSquared = Double.greatestFiniteMagnitude
-            for index in probabilities.indices where probabilities[index] >= 128 {
-                let coordinate = grid.coordinate(for: index)
-                let point = grid.point(x: coordinate.x, y: coordinate.y, z: coordinate.z)
-                let distanceSquared = simd_length_squared(point - roi.center.vector)
-                if distanceSquared < nearestDistanceSquared {
-                    nearestDistanceSquared = distanceSquared
-                    seed = index
+        let maximumPasses = 6
+        for _ in 0..<maximumPasses {
+            guard solveRandomWalker(
+                grid: grid, edgeBuffers: prepared.gpuEdgeBuffers, workspace: state.workspace,
+                fixedValues: &fixedValues, initial: acceptedValues,
+                priorWeight: 2.0, sweepCount: sweepCount
+            ) else { return fail("The Metal probability solver did not complete successfully.") }
+            guard solver.relaxSurface(
+                dimensions: grid.dimensions, spacingMM: grid.spacing, fixedValues: fixedValues,
+                adaptivity: fairing.adaptivity, desiredVolume: baselineValues.reduce(Float(0), +),
+                edgeBuffers: prepared.gpuEdgeBuffers, workspace: state.workspace
+            ) else { return fail("The conservative boundary smoothing step did not complete successfully.") }
+            let proposal = solver.probabilities(in: state.workspace)
+            var acceptedStep = false
+            for backtrack in 0..<4 {
+                let damping = Float(pow(0.5, Double(backtrack)))
+                guard var bytes = Self.dampedBoundaryUpdate(
+                    reference: baselineValues, current: acceptedValues, proposal: proposal,
+                    fixedValues: fixedValues, damping: damping
+                ), retainReferenceConnectedForeground(in: &bytes, reference: reference,
+                                                      fallback: acceptedBytes, grid: grid) else { continue }
+                let count = bytes.lazy.filter { $0 >= 128 }.count
+                guard count >= 8,
+                      count < max(Int(Double(prepared.validVoxelCount) * 0.9), 9),
+                      (0.98...1.02).contains(Double(count) / Double(insideCount)),
+                      (0.95...1.05).contains(Double(count) / Double(referenceCount)),
+                      manualLandmarksPreserved(in: field(bytes)),
+                      let energy = solver.boundaryEnergy(bytes, reference: reference,
+                                                         dimensions: grid.dimensions, edgeBuffers: prepared.gpuEdgeBuffers),
+                      energy < acceptedEnergy - max(1e-9, abs(acceptedEnergy) * 1e-8) else { continue }
+                acceptedBytes = bytes
+                acceptedValues = bytes.map { Float($0) / 255 }
+                insideCount = count
+                acceptedEnergy = energy
+                acceptedIterationCount += 1
+                acceptedStep = true
+                break
+            }
+            if !acceptedStep { break }
+            if let onAcceptedPass {
+                let progress = MetalStudyROIRefinementProgress(
+                    roiIdentifier: roi.id, acceptedPass: acceptedIterationCount,
+                    maximumPasses: maximumPasses, voxelField: field(acceptedBytes),
+                    volumeMM3: Double(insideCount) * grid.spacing * grid.spacing * grid.spacing
+                )
+                // UI delivery must not wait while holding the shared GPU
+                // workspace lock. Another request can use it during this yield;
+                // in that case this request must stop rather than restore over it.
+                state.lock.unlock()
+                let shouldContinue = onAcceptedPass(progress)
+                state.lock.lock()
+                guard shouldContinue, state.solutionGeneration == solutionGeneration else {
+                    return fail("The refinement was cancelled because its ROI or viewer changed.")
                 }
             }
         }
-        guard let seed else { return }
+        guard solver.restoreProbabilities(Data(acceptedBytes), in: state.workspace) else {
+            return fail("The accepted boundary could not be restored.")
+        }
+        return RandomWalkerFieldResult(
+            field: field(acceptedBytes), insideVoxelCount: insideCount, referenceInsideVoxelCount: referenceCount
+        )
+    }
 
+    /// Existing components, including manually reviewed satellite regions,
+    /// are not discarded merely because they do not contain the ROI centre.
+    private func retainReferenceConnectedForeground(
+        in probabilities: inout [UInt8],
+        reference: [UInt8],
+        fallback: [UInt8],
+        grid: RandomWalkerGrid
+    ) -> Bool {
+        guard probabilities.count == grid.voxelCount, reference.count == probabilities.count,
+              fallback.count == probabilities.count else { return false }
         var connected = Array(repeating: false, count: probabilities.count)
-        var queue = [seed]
-        connected[seed] = true
+        var queue: [Int] = []
+        for index in probabilities.indices where reference[index] >= 128 && probabilities[index] >= 128 {
+            queue.append(index)
+            connected[index] = true
+        }
         var cursor = 0
         while cursor < queue.count {
             let index = queue[cursor]
@@ -2564,7 +2988,59 @@ final class MetalStudyROIRefinementRequest: @unchecked Sendable {
             }
         }
         for index in probabilities.indices where probabilities[index] >= 128 && connected[index] == false {
-            probabilities[index] = 0
+            // Do not turn a near-boundary background probability into hard zero.
+            // Losing a previously accepted connection rejects this step instead.
+            guard fallback[index] < 128 else { return false }
+            probabilities[index] = fallback[index]
+        }
+        return true
+    }
+
+    /// Quantized trust-region update. Fixed samples include every manual pin's
+    /// trilinear support; limits apply to free samples only.
+    static func dampedBoundaryUpdate(
+        reference: [Float],
+        current: [Float],
+        proposal: [Float],
+        fixedValues: [Float],
+        damping: Float
+    ) -> [UInt8]? {
+        let count = reference.count
+        guard count > 0, current.count == count, proposal.count == count, fixedValues.count == count,
+              damping.isFinite, damping > 0, damping <= 1 else { return nil }
+        var bytes = Array(repeating: UInt8(0), count: count)
+        for index in 0..<count {
+            guard reference[index].isFinite, current[index].isFinite, proposal[index].isFinite else { return nil }
+            let value: Float
+            if fixedValues[index].isFinite {
+                value = fixedValues[index]
+            } else {
+                let change = min(max(proposal[index] - current[index], -0.03), 0.03) * damping
+                let lower = max(reference[index] - 0.12, 0)
+                let upper = min(reference[index] + 0.12, 1)
+                value = min(max(current[index] + change, lower), upper)
+            }
+            bytes[index] = UInt8(min(max((value * 255).rounded(), 0), 255))
+        }
+        return bytes
+    }
+
+    private func manualLandmarksPreserved(
+        in field: MetalStudyROIVoxelField
+    ) -> Bool {
+        let manualBoundaryProbabilities = roi.anchors.indices.compactMap { index -> Double? in
+            guard roi.anchorKind(at: index) == .manual else { return nil }
+            return field.probability(at: roi.anchors[index].vector)
+        }
+        guard manualBoundaryProbabilities.count == roi.manualAnchorCount,
+              manualBoundaryProbabilities.allSatisfy({ abs($0 - 0.5) <= 2.0 / 255.0 }) else { return false }
+        return roi.anchors.indices.allSatisfy { index in
+            guard roi.anchorKind(at: index) == .manual else { return true }
+            let point = roi.anchors[index].vector
+            guard let normal = field.outwardNormal(at: point),
+                  let inside = field.probability(at: point - normal * (field.spacingMM * 0.25)),
+                  let outside = field.probability(at: point + normal * (field.spacingMM * 0.25)) else { return false }
+            return inside > 0.5 && outside < 0.5
         }
     }
 
@@ -2640,387 +3116,130 @@ final class MetalStudyROIRefinementRequest: @unchecked Sendable {
             if roi.voxelField != nil {
                 result[index] = Float(min(max(0.5 - signedValue, 0), 1))
             } else {
-                result[index] = signedValue <= 0 ? 1 : 0
+                // Keep an analytic/manual surface subvoxel-smooth on its first
+                // image refinement. A binary raster can miss a correctly placed
+                // landmark before the image solver has even taken a step.
+                let transitionWidthMM = max(grid.spacing * 4, 1.0)
+                result[index] = Float(min(max(0.5 - signedValue / transitionWidthMM, 0), 1))
             }
         }
         return result
     }
 
-    private func randomWalkerConstraintBase(
-        grid: RandomWalkerGrid
-    ) -> [Float] {
-        var fixed = Array(repeating: Float.nan, count: grid.voxelCount)
-        let dimensions = grid.dimensions
-        var inside = Array(repeating: false, count: grid.voxelCount)
-        for z in 0..<dimensions.z {
-            for y in 0..<dimensions.y {
-                for x in 0..<dimensions.x {
-                    let index = grid.index(x: x, y: y, z: z)
-                    guard grid.valid[index] else { continue }
-                    inside[index] = roi.implicitValue(
-                        at: grid.point(x: x, y: y, z: z)
-                    ) <= 0
+    private func manualNeighborSpacing(at index: Int) -> Double {
+        roi.anchors.indices.filter { $0 != index && roi.anchorKind(at: $0) == .manual }.map {
+            simd_distance(roi.anchors[$0].vector, roi.anchors[index].vector)
+        }.min() ?? .infinity
+    }
+
+    static func surfaceRelaxationWeight(
+        anchorSeparationMM: Double, distanceMM: Double, gridSpacingMM: Double
+    ) -> Float {
+        let featureScale = max(4.0, 4 * gridSpacingMM)
+        guard anchorSeparationMM.isFinite, anchorSeparationMM < featureScale else { return 1 }
+        let nearWeight = min(max(pow(anchorSeparationMM / featureScale, 2), 0.03), 1)
+        let radius = max(2 * gridSpacingMM, min(6, 3 * anchorSeparationMM))
+        let t = min(max(distanceMM / radius, 0), 1)
+        let blend = t * t * (3 - 2 * t)
+        return Float(nearWeight + (1 - nearWeight) * blend)
+    }
+
+    private func boundaryPins(grid: RandomWalkerGrid) -> [MetalStudyROIGPUSolver.BoundaryPin]? {
+        var pins: [MetalStudyROIGPUSolver.BoundaryPin] = []
+        for index in roi.anchors.indices where roi.anchorKind(at: index) == .manual {
+            let c = (roi.anchors[index].vector - grid.origin) / grid.spacing
+            guard c.x.isFinite, c.y.isFinite, c.z.isFinite,
+                  c.x >= 0, c.y >= 0, c.z >= 0,
+                  c.x <= Double(grid.dimensions.x - 1),
+                  c.y <= Double(grid.dimensions.y - 1),
+                  c.z <= Double(grid.dimensions.z - 1) else { return nil }
+            let lower = SIMD3<Int>(Int(floor(c.x)), Int(floor(c.y)), Int(floor(c.z)))
+            let fraction = c - SIMD3<Double>(Double(lower.x), Double(lower.y), Double(lower.z))
+            var indices: [Int] = []
+            var weights: [Float] = []
+            for z in 0...1 {
+                for y in 0...1 {
+                    for x in 0...1 {
+                        let weight = (x == 0 ? 1 - fraction.x : fraction.x)
+                            * (y == 0 ? 1 - fraction.y : fraction.y)
+                            * (z == 0 ? 1 - fraction.z : fraction.z)
+                        if weight <= 0.000_000_1 { continue }
+                        let sample = grid.index(
+                            x: min(lower.x + x, grid.dimensions.x - 1),
+                            y: min(lower.y + y, grid.dimensions.y - 1),
+                            z: min(lower.z + z, grid.dimensions.z - 1)
+                        )
+                        guard grid.valid[sample] else { return nil }
+                        indices.append(sample)
+                        weights.append(Float(weight))
+                    }
                 }
             }
+            let total = weights.reduce(Float(0), +)
+            guard total > 0 else { return nil }
+            pins.append(.init(indices: indices, weights: weights.map { $0 / total }))
         }
+        return pins
+    }
 
-        func neighborIndices(x: Int, y: Int, z: Int) -> [Int] {
-            var result: [Int] = []
-            result.reserveCapacity(6)
-            if x > 0 { result.append(grid.index(x: x - 1, y: y, z: z)) }
-            if x + 1 < dimensions.x { result.append(grid.index(x: x + 1, y: y, z: z)) }
-            if y > 0 { result.append(grid.index(x: x, y: y - 1, z: z)) }
-            if y + 1 < dimensions.y { result.append(grid.index(x: x, y: y + 1, z: z)) }
-            if z > 0 { result.append(grid.index(x: x, y: y, z: z - 1)) }
-            if z + 1 < dimensions.z { result.append(grid.index(x: x, y: y, z: z + 1)) }
-            return result
-        }
-
-        // A topology-independent distance transform supplies a stable interior
-        // core and distant exterior shell. The previous centre/radius test could
-        // only describe star-shaped objects and abandoned curved vessel limbs.
-        var boundaryDistance = Array(repeating: Int.max, count: grid.voxelCount)
+    private func surfaceFairingData(
+        reference: [UInt8],
+        grid: RandomWalkerGrid,
+        bandWidthMM: Double
+    ) -> (fixed: [Float], adaptivity: [Float]) {
+        var distance = Array(repeating: Int.max, count: grid.voxelCount)
         var queue: [Int] = []
-        queue.reserveCapacity(grid.voxelCount / 8)
-        for z in 0..<dimensions.z {
-            for y in 0..<dimensions.y {
-                for x in 0..<dimensions.x {
-                    let index = grid.index(x: x, y: y, z: z)
-                    guard grid.valid[index] else { continue }
-                    let neighbors = neighborIndices(x: x, y: y, z: z)
-                    let isBoundary = neighbors.contains { neighbor in
-                        (grid.valid[neighbor] && inside[neighbor] != inside[index])
-                            || (inside[index] && grid.valid[neighbor] == false)
-                    }
-                    if isBoundary {
-                        boundaryDistance[index] = 0
-                        queue.append(index)
-                    }
+        for index in reference.indices where grid.valid[index] {
+            var boundary = false
+            grid.forEachNeighbor(of: index) { neighbor in
+                if (grid.valid[neighbor] && (reference[neighbor] >= 128) != (reference[index] >= 128))
+                    || (!grid.valid[neighbor] && reference[index] >= 128) {
+                    boundary = true
                 }
             }
+            if boundary { distance[index] = 0; queue.append(index) }
         }
         var cursor = 0
+        let bandSteps = max(Int(ceil(bandWidthMM / grid.spacing)), 1)
         while cursor < queue.count {
             let index = queue[cursor]
             cursor += 1
-            let coordinate = grid.coordinate(for: index)
-            let nextDistance = boundaryDistance[index] + 1
-            for neighbor in neighborIndices(
-                x: coordinate.x,
-                y: coordinate.y,
-                z: coordinate.z
-            ) where grid.valid[neighbor]
-                && inside[neighbor] == inside[index]
-                && nextDistance < boundaryDistance[neighbor] {
-                boundaryDistance[neighbor] = nextDistance
-                queue.append(neighbor)
-            }
-        }
-
-        let interiorSeedDepth = max(min(roi.radiusMM * 0.25, 2.0), grid.spacing * 1.25)
-        let interiorSteps = max(Int(ceil(interiorSeedDepth / grid.spacing)), 1)
-        let exteriorSteps = max(Int(ceil(10.0 / grid.spacing)), 1)
-        var deepestInsideIndex: Int?
-        for index in fixed.indices {
-            guard grid.valid[index] else {
-                fixed[index] = 0
-                continue
-            }
-            let coordinate = grid.coordinate(for: index)
-            if coordinate.x == 0 || coordinate.y == 0 || coordinate.z == 0
-                || coordinate.x == dimensions.x - 1
-                || coordinate.y == dimensions.y - 1
-                || coordinate.z == dimensions.z - 1 {
-                fixed[index] = 0
-            } else if inside[index], boundaryDistance[index] >= interiorSteps {
-                fixed[index] = 1
-            } else if inside[index] == false, boundaryDistance[index] >= exteriorSteps {
-                fixed[index] = 0
-            }
-            if inside[index], let current = deepestInsideIndex {
-                if boundaryDistance[index] > boundaryDistance[current] {
-                    deepestInsideIndex = index
+            if distance[index] >= bandSteps { continue }
+            grid.forEachNeighbor(of: index) { neighbor in
+                if grid.valid[neighbor], (reference[neighbor] >= 128) == (reference[index] >= 128),
+                   distance[neighbor] > distance[index] + 1 {
+                    distance[neighbor] = distance[index] + 1
+                    queue.append(neighbor)
                 }
-            } else if inside[index] {
-                deepestInsideIndex = index
             }
         }
-        if fixed.contains(where: { $0 >= 0.99 }) == false,
-           let deepestInsideIndex {
-            fixed[deepestInsideIndex] = 1
-        }
-
-        return fixed
-    }
-
-    private func applyAnchorRandomWalkerConstraints(
-        grid: RandomWalkerGrid,
-        preservesEstablishedBoundary: Bool,
-        to fixed: inout [Float]
-    ) {
-        let pairedSeedDistance = max(grid.spacing * 1.75, 1.0)
-        let manualOverrideRegions: [(point: SIMD3<Double>, radius: Double)] = roi.anchors.indices.compactMap { index in
+        let denseManualPoints = roi.anchors.indices.compactMap { index -> (SIMD3<Double>, Double)? in
             guard roi.anchorKind(at: index) == .manual else { return nil }
-            let point = roi.anchors[index].vector
-            let displacement = roi.anchorBaselinePoints.indices.contains(index)
-                ? simd_distance(roi.anchorBaselinePoints[index].vector, point)
-                : 0
-            return (
-                point,
-                min(max(grid.spacing * 8, displacement * 2 + 4, 6), 10)
-            )
+            let separation = manualNeighborSpacing(at: index)
+            return separation < max(4.0, 4 * grid.spacing) ? (roi.anchors[index].vector, separation) : nil
         }
-        for index in roi.anchors.indices {
-            let boundaryPoint = roi.anchors[index].vector
-            let isManual = roi.anchorKind(at: index) == .manual
-            if isManual == false,
-               manualOverrideRegions.contains(where: {
-                   simd_distance($0.point, boundaryPoint) <= $0.radius
-               }) {
-                // A user landmark identifies which of several nearby image
-                // transitions is the intended boundary. Do not let the old
-                // automatic scaffold keep its previous interface pinned in the
-                // region that landmark is meant to correct.
-                continue
-            }
-            let radialOffset = boundaryPoint - roi.center.vector
-            guard simd_length_squared(radialOffset) > 0.000_001 else { continue }
-            let radial = simd_normalize(radialOffset)
-            let surfaceFallback = roi.anchorSurfaceNormal(at: index) ?? radial
-            let normal = isManual
-                ? surfaceFallback
-                : imageBoundaryNormal(
-                    at: boundaryPoint,
-                    radialFallback: surfaceFallback,
-                    grid: grid
-                )
-            // Automatic scaffold points are allowed to move, but an inside/outside
-            // pair prevents the solver from abandoning the imported SEG surface.
-            let guardDistance = isManual
-                ? pairedSeedDistance
-                : max(grid.spacing * 2.5, 2.0)
-            if isManual {
-                applyManualBoundaryPatch(
-                    anchorIndex: index,
-                    boundaryPoint: boundaryPoint,
-                    outwardNormal: normal,
-                    guardDistance: guardDistance,
-                    grid: grid,
-                    values: &fixed
-                )
-            } else {
-                applyBoundaryConstraintPair(
-                    at: boundaryPoint,
-                    outwardNormal: normal,
-                    guardDistance: guardDistance,
-                    includesBoundarySeed: preservesEstablishedBoundary,
-                    grid: grid,
-                    values: &fixed
-                )
-            }
-        }
-    }
-
-    private func applyManualBoundaryPatch(
-        anchorIndex: Int,
-        boundaryPoint: SIMD3<Double>,
-        outwardNormal: SIMD3<Double>,
-        guardDistance: Double,
-        grid: RandomWalkerGrid,
-        values: inout [Float]
-    ) {
-        let referenceAxis = abs(outwardNormal.z) < 0.8
-            ? SIMD3<Double>(0, 0, 1)
-            : SIMD3<Double>(0, 1, 0)
-        let firstTangent = simd_normalize(simd_cross(outwardNormal, referenceAxis))
-        let secondTangent = simd_normalize(simd_cross(outwardNormal, firstTangent))
-        let displacement = roi.anchorBaselinePoints.indices.contains(anchorIndex)
-            ? simd_distance(
-                roi.anchorBaselinePoints[anchorIndex].vector,
-                boundaryPoint
-              )
-            : 0
-        let supportRadius = min(
-            max(grid.spacing * 2.5, displacement * 1.25, 1.5),
-            3.0
-        )
-        let diagonalRadius = supportRadius / sqrt(2)
-        let offsets: [SIMD3<Double>] = [
-            .zero,
-            firstTangent * supportRadius,
-            -firstTangent * supportRadius,
-            secondTangent * supportRadius,
-            -secondTangent * supportRadius,
-            (firstTangent + secondTangent) * diagonalRadius,
-            (firstTangent - secondTangent) * diagonalRadius,
-            (-firstTangent + secondTangent) * diagonalRadius,
-            (-firstTangent - secondTangent) * diagonalRadius,
-        ]
-        let probeDistance = max(grid.spacing * 0.75, 0.35)
-        let referenceTransition = signedImageTransition(
-            at: boundaryPoint,
-            outwardNormal: outwardNormal,
-            probeDistance: probeDistance,
-            grid: grid
-        )
-        for offset in offsets {
-            let proposedPoint = boundaryPoint + offset
-            let constrainedPoint = simd_length_squared(offset) < 0.000_001
-                ? boundaryPoint
-                : edgeLockedBoundaryPoint(
-                    near: proposedPoint,
-                    outwardNormal: outwardNormal,
-                    referenceTransition: referenceTransition,
-                    probeDistance: probeDistance,
-                    searchDistance: min(max(grid.spacing * 2.5, 1.25), 2.0),
-                    grid: grid
-                )
-            applyBoundaryConstraintPair(
-                at: constrainedPoint,
-                outwardNormal: outwardNormal,
-                guardDistance: guardDistance,
-                includesBoundarySeed: true,
-                grid: grid,
-                values: &values
-            )
-        }
-    }
-
-    private func signedImageTransition(
-        at point: SIMD3<Double>,
-        outwardNormal: SIMD3<Double>,
-        probeDistance: Double,
-        grid: RandomWalkerGrid
-    ) -> Double? {
-        guard let inside = grid.intensity(at: point - outwardNormal * probeDistance),
-              let outside = grid.intensity(at: point + outwardNormal * probeDistance) else {
-            return nil
-        }
-        return outside - inside
-    }
-
-    private func edgeLockedBoundaryPoint(
-        near proposedPoint: SIMD3<Double>,
-        outwardNormal: SIMD3<Double>,
-        referenceTransition: Double?,
-        probeDistance: Double,
-        searchDistance: Double,
-        grid: RandomWalkerGrid
-    ) -> SIMD3<Double> {
-        guard let referenceTransition,
-              abs(referenceTransition) >= 0.005 else { return proposedPoint }
-        let expectedSign = referenceTransition.sign == .minus ? -1.0 : 1.0
-        let step = max(grid.spacing * 0.25, 0.1)
-        let sampleCount = max(Int(ceil(searchDistance / step)), 1)
-        var bestPoint = proposedPoint
-        var bestScore = -Double.greatestFiniteMagnitude
-        for sample in -sampleCount...sampleCount {
-            let offset = Double(sample) * step
-            guard abs(offset) <= searchDistance else { continue }
-            let candidate = proposedPoint + outwardNormal * offset
-            guard let transition = signedImageTransition(
-                at: candidate,
-                outwardNormal: outwardNormal,
-                probeDistance: probeDistance,
-                grid: grid
-            ), transition * expectedSign > 0 else { continue }
-            // Prefer the matching transition with the clearest edge, while a
-            // modest distance cost keeps the patch on the interface indicated
-            // by the landmark rather than another same-polarity edge nearby.
-            let distanceCost = abs(offset) / max(searchDistance, 0.001) * abs(referenceTransition) * 0.2
-            let score = abs(transition) - distanceCost
-            if score > bestScore {
-                bestScore = score
-                bestPoint = candidate
-            }
-        }
-        return bestPoint
-    }
-
-    private func applyBoundaryConstraintPair(
-        at boundaryPoint: SIMD3<Double>,
-        outwardNormal: SIMD3<Double>,
-        guardDistance: Double,
-        includesBoundarySeed: Bool,
-        grid: RandomWalkerGrid,
-        values: inout [Float]
-    ) {
-        setConstraint(
-            1,
-            near: boundaryPoint - outwardNormal * guardDistance,
-            radius: grid.spacing * 0.65,
-            grid: grid,
-            values: &values
-        )
-        setConstraint(
-            0,
-            near: boundaryPoint + outwardNormal * guardDistance,
-            radius: grid.spacing * 0.65,
-            grid: grid,
-            values: &values
-        )
-        if includesBoundarySeed {
-            setConstraint(
-                0.5,
-                near: boundaryPoint,
-                radius: grid.spacing * 0.35,
-                grid: grid,
-                values: &values
-            )
-        }
-    }
-
-    private func setConstraint(
-        _ value: Float,
-        near point: SIMD3<Double>,
-        radius: Double,
-        grid: RandomWalkerGrid,
-        values: inout [Float]
-    ) {
-        guard let centerIndex = grid.nearestIndex(to: point) else { return }
-        let centerCoordinate = grid.coordinate(for: centerIndex)
-        let voxelRadius = max(Int(ceil(radius / grid.spacing)), 0)
-        for z in max(centerCoordinate.z - voxelRadius, 0)...min(centerCoordinate.z + voxelRadius, grid.dimensions.z - 1) {
-            for y in max(centerCoordinate.y - voxelRadius, 0)...min(centerCoordinate.y + voxelRadius, grid.dimensions.y - 1) {
-                for x in max(centerCoordinate.x - voxelRadius, 0)...min(centerCoordinate.x + voxelRadius, grid.dimensions.x - 1) {
-                    let index = grid.index(x: x, y: y, z: z)
-                    guard grid.valid[index] else { continue }
-                    let candidate = grid.point(x: x, y: y, z: z)
-                    if simd_distance(candidate, point) <= max(radius, grid.spacing * 0.51) {
-                        values[index] = value
-                    }
+        var fixed = Array(repeating: Float.nan, count: grid.voxelCount)
+        var adaptivity = Array(repeating: Float(1), count: grid.voxelCount)
+        for index in reference.indices {
+            guard grid.valid[index] else { fixed[index] = 0; continue }
+            let c = grid.coordinate(for: index)
+            if c.x == 0 || c.y == 0 || c.z == 0
+                || c.x == grid.dimensions.x - 1 || c.y == grid.dimensions.y - 1
+                || c.z == grid.dimensions.z - 1 {
+                fixed[index] = 0
+            } else if distance[index] >= bandSteps {
+                fixed[index] = Float(reference[index]) / 255
+            } else if !denseManualPoints.isEmpty {
+                let point = grid.point(x: c.x, y: c.y, z: c.z)
+                for (anchor, separation) in denseManualPoints {
+                    adaptivity[index] = min(adaptivity[index], Self.surfaceRelaxationWeight(
+                        anchorSeparationMM: separation, distanceMM: simd_distance(point, anchor),
+                        gridSpacingMM: grid.spacing
+                    ))
                 }
             }
         }
-    }
-
-    private func imageBoundaryNormal(
-        at point: SIMD3<Double>,
-        radialFallback: SIMD3<Double>,
-        grid: RandomWalkerGrid
-    ) -> SIMD3<Double> {
-        guard let index = grid.nearestIndex(to: point) else { return radialFallback }
-        let coordinate = grid.coordinate(for: index)
-        guard coordinate.x > 0, coordinate.y > 0, coordinate.z > 0,
-              coordinate.x + 1 < grid.dimensions.x,
-              coordinate.y + 1 < grid.dimensions.y,
-              coordinate.z + 1 < grid.dimensions.z else { return radialFallback }
-        let plane = grid.dimensions.x * grid.dimensions.y
-        let neighborIndices = [
-            index - 1, index + 1,
-            index - grid.dimensions.x, index + grid.dimensions.x,
-            index - plane, index + plane,
-        ]
-        guard neighborIndices.allSatisfy({ grid.valid[$0] }) else { return radialFallback }
-        let gradient = SIMD3<Double>(
-            Double(grid.intensities[index + 1] - grid.intensities[index - 1]),
-            Double(grid.intensities[index + grid.dimensions.x] - grid.intensities[index - grid.dimensions.x]),
-            Double(grid.intensities[index + plane] - grid.intensities[index - plane])
-        )
-        guard simd_length_squared(gradient) > 0.000_001 else { return radialFallback }
-        var normal = simd_normalize(gradient)
-        if simd_dot(normal, radialFallback) < 0 { normal = -normal }
-        return normal
+        return (fixed, adaptivity)
     }
 
     private func randomWalkerEdges(grid: RandomWalkerGrid) -> RandomWalkerEdges {
@@ -3076,8 +3295,7 @@ final class MetalStudyROIRefinementRequest: @unchecked Sendable {
         edgeBuffers: MetalStudyROIGPUSolver.EdgeBuffers,
         workspace: MetalStudyROIGPUSolver.Workspace,
         fixedValues: inout [Float],
-        initial: [Float]?,
-        reuseProbability: Bool,
+        initial: [Float],
         priorWeight: Float,
         sweepCount: Int
     ) -> Bool {
@@ -3085,7 +3303,6 @@ final class MetalStudyROIRefinementRequest: @unchecked Sendable {
             dimensions: grid.dimensions,
             fixedValues: fixedValues,
             initialValues: initial,
-            reuseProbability: reuseProbability,
             priorWeight: priorWeight,
             edgeBuffers: edgeBuffers,
             workspace: workspace,
@@ -3114,16 +3331,18 @@ final class MetalStudyROIRefinementRequest: @unchecked Sendable {
     }
 
     func run(
-        preview: Bool = false,
-        reusePreparedConstraints: Bool = false
+        onAcceptedPass: (@Sendable (MetalStudyROIRefinementProgress) -> Bool)? = nil
     ) -> MetalStudyROIRefinementResult? {
         failureDetail = nil
+        acceptedIterationCount = 0
+        guard roi.anchorSurfaceFitIsValid else {
+            return fail("The manual boundary/normal constraints could not be fitted reliably. The refinement was not applied.")
+        }
         guard let prepared = preparedRandomWalkerData(),
               let fieldResult = randomWalkerField(
                 prepared: prepared,
-                sweepCount: preview ? 28 : 160,
-                preview: preview,
-                reusePreparedConstraints: reusePreparedConstraints
+                sweepCount: 4,
+                onAcceptedPass: onAcceptedPass
               ) else {
             if failureDetail == nil {
                 failureDetail = "The refinement preparation or probability solve could not be completed."
@@ -3131,28 +3350,19 @@ final class MetalStudyROIRefinementRequest: @unchecked Sendable {
             return nil
         }
         let field = fieldResult.field
-        if preview == false {
-            let volumeRatio = fieldResult.volumeMM3 / max(roi.volumeMM3, 0.001)
-            guard (0.55...1.8).contains(volumeRatio) else {
-                return fail(String(
-                    format: "The result was rejected because its volume was %.0f%% of the starting ROI.",
-                    volumeRatio * 100
-                ))
-            }
+        let volumeRatio = Double(fieldResult.insideVoxelCount) / Double(fieldResult.referenceInsideVoxelCount)
+        guard (0.95...1.05).contains(volumeRatio) else {
+            return fail(String(
+                format: "The result was rejected because its volume was %.0f%% of the starting ROI.",
+                volumeRatio * 100
+            ))
         }
-        let manualBoundaryProbabilities = roi.anchors.indices.compactMap { index -> Double? in
-            guard roi.anchorKind(at: index) == .manual else { return nil }
-            return field.probability(at: roi.anchors[index].vector)
-        }
-        guard manualBoundaryProbabilities.count == roi.manualAnchorCount,
-              manualBoundaryProbabilities.allSatisfy({ (0.1...0.9).contains($0) }) else {
+        guard manualLandmarksPreserved(in: field) else {
             return fail("The result was rejected because it did not preserve every manual boundary landmark.")
         }
-        if preview {
-            // A live drag only needs the new probability field. Keep the current
-            // sparse visual handles and defer connectivity cleanup, volume
-            // measurement, boundary sampling, and displacement statistics to the
-            // definitive solve performed when the mouse is released.
+        if acceptedIterationCount == 0 {
+            // The UI does not publish a no-change result. Keep current visual
+            // handles and avoid creating an undo/autosave entry for a no-op.
             let currentAutomaticAnchors = roi.anchors.indices.compactMap { index -> SIMD3<Double>? in
                 roi.anchorKind(at: index) == .automatic
                     ? roi.anchors[index].vector
@@ -3173,6 +3383,9 @@ final class MetalStudyROIRefinementRequest: @unchecked Sendable {
         guard anchors.count >= 24 else {
             return fail("The solved ROI did not provide a usable closed boundary.")
         }
+        // Prepare the next edit's distance scale on this background queue, not
+        // during its first mouse-drag update on the main thread.
+        _ = MetalStudyROISurfaceMetricCache.shared.metric(for: field)
         return MetalStudyROIRefinementResult(
             roiIdentifier: roi.id,
             automaticAnchors: anchors,
@@ -3226,41 +3439,81 @@ enum MetalStudyROIContourBuilder {
         let aspect = slice.imageRect.width / max(slice.imageRect.height, 1)
         let columns = max(24, aspect >= 1 ? maximumGridDimension : Int(CGFloat(maximumGridDimension) * aspect))
         let rows = max(24, aspect >= 1 ? Int(CGFloat(maximumGridDimension) / aspect) : maximumGridDimension)
-        let columnCount = columns + 1
-        var values = Array(repeating: 0.0, count: columnCount * (rows + 1))
-        for row in 0...rows {
-            let vertical = Double(row) / Double(rows)
-            for column in 0...columns {
-                let horizontal = Double(column) / Double(columns)
+        let manualPoints = roi.anchors.indices.compactMap { index -> CGPoint? in
+            guard roi.anchorKind(at: index) == .manual else { return nil }
+            return slice.screenPoint(for: roi.anchors[index].vector)
+        }
+        let horizontalCoordinates = samplingCoordinates(
+            count: columns,
+            anchors: manualPoints.map { Double(($0.x - slice.imageRect.minX) / slice.imageRect.width) },
+            extentMM: simd_distance(slice.topLeftWorld, slice.topRightWorld),
+            screenExtent: Double(slice.imageRect.width),
+            fieldSpacingMM: roi.voxelField?.spacingMM
+        )
+        let verticalCoordinates = samplingCoordinates(
+            count: rows,
+            anchors: manualPoints.map { Double(($0.y - slice.imageRect.minY) / slice.imageRect.height) },
+            extentMM: simd_distance(slice.topLeftWorld, slice.bottomLeftWorld),
+            screenExtent: Double(slice.imageRect.height),
+            fieldSpacingMM: roi.voxelField?.spacingMM
+        )
+        let columnCount = horizontalCoordinates.count
+        var values = Array(repeating: 0.0, count: columnCount * verticalCoordinates.count)
+        for (row, vertical) in verticalCoordinates.enumerated() {
+            for (column, horizontal) in horizontalCoordinates.enumerated() {
                 values[row * columnCount + column] = roi.implicitValue(
                     at: slice.worldPoint(horizontal: horizontal, vertical: vertical)
                 )
             }
         }
 
-        func screenPoint(column: Double, row: Double) -> CGPoint {
+        func screenPoint(horizontal: Double, vertical: Double) -> CGPoint {
             CGPoint(
-                x: slice.imageRect.minX + CGFloat(column / Double(columns)) * slice.imageRect.width,
-                y: slice.imageRect.minY + CGFloat(row / Double(rows)) * slice.imageRect.height
+                x: slice.imageRect.minX + CGFloat(horizontal) * slice.imageRect.width,
+                y: slice.imageRect.minY + CGFloat(vertical) * slice.imageRect.height
             )
         }
 
         func interpolatedPoint(_ first: (Double, Double, Double), _ second: (Double, Double, Double)) -> CGPoint {
-            let denominator = first.2 - second.2
-            let fraction = abs(denominator) > 1e-12 ? first.2 / denominator : 0.5
+            var lower = first
+            var upper = second
+            // The displaced/trilinear field is not linear along a sampling
+            // edge. Bracket its actual zero rather than interpolating a chord
+            // across a narrow landmark correction.
+            for _ in 0..<12 {
+                if abs(lower.2) < 1e-7 { return screenPoint(horizontal: lower.0, vertical: lower.1) }
+                if abs(upper.2) < 1e-7 { return screenPoint(horizontal: upper.0, vertical: upper.1) }
+                let span = hypot((upper.0 - lower.0) * Double(slice.imageRect.width),
+                                 (upper.1 - lower.1) * Double(slice.imageRect.height))
+                if span <= 0.2 { break }
+                let horizontal = (lower.0 + upper.0) * 0.5
+                let vertical = (lower.1 + upper.1) * 0.5
+                let value = roi.implicitValue(at: slice.worldPoint(horizontal: horizontal, vertical: vertical))
+                if (value <= 0) == (lower.2 <= 0) {
+                    lower = (horizontal, vertical, value)
+                } else {
+                    upper = (horizontal, vertical, value)
+                }
+            }
+            let denominator = lower.2 - upper.2
+            let fraction = abs(denominator) > 1e-12 ? lower.2 / denominator : 0.5
             return screenPoint(
-                column: first.0 + (second.0 - first.0) * fraction,
-                row: first.1 + (second.1 - first.1) * fraction
+                horizontal: lower.0 + (upper.0 - lower.0) * fraction,
+                vertical: lower.1 + (upper.1 - lower.1) * fraction
             )
         }
 
         var result: [MetalStudyROIContourSegment] = []
-        for row in 0..<rows {
-            for column in 0..<columns {
-                let topLeft = (Double(column), Double(row), values[row * columnCount + column])
-                let topRight = (Double(column + 1), Double(row), values[row * columnCount + column + 1])
-                let bottomRight = (Double(column + 1), Double(row + 1), values[(row + 1) * columnCount + column + 1])
-                let bottomLeft = (Double(column), Double(row + 1), values[(row + 1) * columnCount + column])
+        for row in 0..<(verticalCoordinates.count - 1) {
+            for column in 0..<(horizontalCoordinates.count - 1) {
+                let left = horizontalCoordinates[column]
+                let right = horizontalCoordinates[column + 1]
+                let top = verticalCoordinates[row]
+                let bottom = verticalCoordinates[row + 1]
+                let topLeft = (left, top, values[row * columnCount + column])
+                let topRight = (right, top, values[row * columnCount + column + 1])
+                let bottomRight = (right, bottom, values[(row + 1) * columnCount + column + 1])
+                let bottomLeft = (left, bottom, values[(row + 1) * columnCount + column])
                 var crossings: [CGPoint] = []
                 if (topLeft.2 <= 0) != (topRight.2 <= 0) { crossings.append(interpolatedPoint(topLeft, topRight)) }
                 if (topRight.2 <= 0) != (bottomRight.2 <= 0) { crossings.append(interpolatedPoint(topRight, bottomRight)) }
@@ -3269,8 +3522,11 @@ enum MetalStudyROIContourBuilder {
                 if crossings.count == 2 {
                     result.append(MetalStudyROIContourSegment(start: crossings[0], end: crossings[1]))
                 } else if crossings.count == 4 {
-                    let centerValue = (topLeft.2 + topRight.2 + bottomRight.2 + bottomLeft.2) * 0.25
-                    let pairs = centerValue <= 0 ? [(0, 3), (1, 2)] : [(0, 1), (2, 3)]
+                    let centerValue = roi.implicitValue(at: slice.worldPoint(
+                        horizontal: (left + right) * 0.5, vertical: (top + bottom) * 0.5
+                    ))
+                    let pairs = (centerValue <= 0) == (topLeft.2 <= 0)
+                        ? [(0, 1), (2, 3)] : [(0, 3), (1, 2)]
                     for pair in pairs {
                         result.append(MetalStudyROIContourSegment(start: crossings[pair.0], end: crossings[pair.1]))
                     }
@@ -3278,6 +3534,33 @@ enum MetalStudyROIContourBuilder {
             }
         }
         return result
+    }
+
+    private static func samplingCoordinates(
+        count: Int,
+        anchors: [Double],
+        extentMM: Double,
+        screenExtent: Double,
+        fieldSpacingMM: Double?
+    ) -> [Double] {
+        var coordinates = (0...count).map { Double($0) / Double(count) }
+        // A conforming, nonuniform grid includes the landmarks themselves and
+        // subvoxel samples on both sides. Do not force any field value to zero:
+        // nearby off-plane handles must not alter the actual slice contour.
+        let step = min(1 / Double(count), 0.5 / max(screenExtent, 1),
+                       (fieldSpacingMM ?? 0.5) * 0.25 / max(extentMM, 0.001))
+        for anchor in anchors where anchor.isFinite && (0...1).contains(anchor) {
+            for offset in -2...2 {
+                coordinates.append(min(max(anchor + Double(offset) * step, 0), 1))
+            }
+        }
+        coordinates.sort()
+        var unique: [Double] = []
+        for coordinate in coordinates {
+            if let last = unique.last, coordinate - last <= 1e-12 { continue }
+            unique.append(coordinate)
+        }
+        return unique
     }
 }
 

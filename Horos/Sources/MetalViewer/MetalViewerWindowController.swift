@@ -251,6 +251,27 @@ private final class MetalViewerPatientContext {
     }
 }
 
+private final class MetalROIRefinementPreviewDelivery: @unchecked Sendable {
+    private let completion = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var shouldContinue = false
+
+    func finish(_ shouldContinue: Bool) {
+        lock.lock()
+        self.shouldContinue = shouldContinue
+        lock.unlock()
+        completion.signal()
+    }
+
+    func wait() -> Bool {
+        precondition(!Thread.isMainThread)
+        completion.wait()
+        lock.lock()
+        defer { lock.unlock() }
+        return shouldContinue
+    }
+}
+
 final class MetalViewerWindowController: NSWindowController, NSSplitViewDelegate {
     private static weak var roiColorPanelOwner: MetalViewerWindowController?
 
@@ -310,6 +331,9 @@ final class MetalViewerWindowController: NSWindowController, NSSplitViewDelegate
     private var annotationDefaultsObserver: NSObjectProtocol?
     private var scoutPlacementObserver: NSObjectProtocol?
     private var roiOverlayPreferencesObserver: NSObjectProtocol?
+    private var trainingApprovalObserver: NSObjectProtocol?
+    private var windowCloseObserver: NSObjectProtocol?
+    private let trainingApprovalStore = MetalSegmentationApprovalStore.shared
     private var registrationTransformsByFramePair: [
         RegistrationFramePair: MetalViewerRegistrationWorldTransform
     ] = [:]
@@ -323,8 +347,7 @@ final class MetalViewerWindowController: NSWindowController, NSSplitViewDelegate
     private var isStudyROIRefinementInProgress = false
     private var studyROIRefinementIndicator: NSProgressIndicator?
     private var studyROIRefinementGeneration = 0
-    private var pendingStudyROIPreviewWorkItem: DispatchWorkItem?
-    private var isStudyROIPreviewInFlight = false
+    private var studyROIFinalRefinementsInFlight = 0
 
     func phoneROISnapshot() -> [String: [MetalStudyROI]] {
         precondition(Thread.isMainThread)
@@ -490,6 +513,13 @@ final class MetalViewerWindowController: NSWindowController, NSSplitViewDelegate
         window.roiRefinementHandler = { [weak self] in
             self?.refineSelectedROIFromImage()
         }
+        windowCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.studyROIRefinementGeneration &+= 1
+            self.paneViews.forEach { $0.clearStudyROIRefinementPreview() }
+        }
         contentSplitView.delegate = self
         toolbarView.wlwwSelectionHandler = { [weak self] command in
             self?.applyWLWWCommand(command)
@@ -546,6 +576,13 @@ final class MetalViewerWindowController: NSWindowController, NSSplitViewDelegate
             queue: .main
         ) { [weak self] _ in
             self?.applyStudyROISurfacePreferences()
+        }
+        trainingApprovalObserver = NotificationCenter.default.addObserver(
+            forName: MetalSegmentationApprovalStore.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.reloadStudyROIMenu()
         }
 
         var constraints = [
@@ -853,6 +890,12 @@ final class MetalViewerWindowController: NSWindowController, NSSplitViewDelegate
         if let roiOverlayPreferencesObserver {
             NotificationCenter.default.removeObserver(roiOverlayPreferencesObserver)
         }
+        if let trainingApprovalObserver {
+            NotificationCenter.default.removeObserver(trainingApprovalObserver)
+        }
+        if let windowCloseObserver {
+            NotificationCenter.default.removeObserver(windowCloseObserver)
+        }
     }
 
     @available(*, unavailable)
@@ -1157,10 +1200,6 @@ final class MetalViewerWindowController: NSWindowController, NSSplitViewDelegate
             guard let self, let pane, self.activePaneView === pane else { return }
             self.studyROIEditingMode = mode
             self.reloadStudyROIMenu()
-        }
-        pane.studyROIRefinementHandler = { [weak self, weak pane] preview in
-            guard let self, let pane, self.activePaneView === pane else { return }
-            self.scheduleInteractiveROIRefinement(preview: preview)
         }
         pane.mprRotationDidChange = { [weak self, weak pane] rotation in
             guard let self, let pane, self.activePaneView === pane else { return }
@@ -2035,7 +2074,15 @@ final class MetalViewerWindowController: NSWindowController, NSSplitViewDelegate
         toolbarView.reloadROIMenu(
             store: studyROIStore,
             editingMode: studyROIEditingMode,
-            canCreateSEGFromLegacyBrush: activePaneView?.hasLegacyBrushROI ?? false
+            canCreateSEGFromLegacyBrush: activePaneView?.hasLegacyBrushROI ?? false,
+            trainingApprovalStatus: trainingApprovalStore.status(for: studyROIStore.selectedROI),
+            canApproveForTraining: studyROIStore.selectedROI != nil
+                && !studyROIStore.hasProvisionalEdits
+                && !isStudyROIRefinementInProgress
+                && studyROIFinalRefinementsInFlight == 0
+                && !trainingApprovalStore.isExporting,
+            canWithdrawTrainingApproval: trainingApprovalStore.canWithdraw(for: studyROIStore.selectedROI),
+            hasTrainingFolder: trainingApprovalStore.rootURL != nil
         )
     }
 
@@ -2098,6 +2145,14 @@ final class MetalViewerWindowController: NSWindowController, NSSplitViewDelegate
             toolbarView.assignMouseToolToSelectedButton(.deleteROIAnchor)
         case .refineFromImage:
             refineSelectedROIFromImage()
+        case .approveForTraining:
+            approveSelectedROIForTraining()
+        case .withdrawTrainingApproval:
+            withdrawSelectedTrainingApproval()
+        case .chooseTrainingFolder:
+            _ = chooseTrainingRepository()
+        case .revealTrainingFolder:
+            if let url = trainingApprovalStore.rootURL { NSWorkspace.shared.open(url) }
         case .finishEditing:
             studyROIStore.cancelProvisionalSphere()
             setStudyROIEditingMode(.inactive, in: nil)
@@ -2243,9 +2298,7 @@ final class MetalViewerWindowController: NSWindowController, NSSplitViewDelegate
     }
 
     private func refineSelectedROIFromImage() {
-        pendingStudyROIPreviewWorkItem?.cancel()
-        pendingStudyROIPreviewWorkItem = nil
-        enqueueROIRefinement(preview: false, interaction: false, showsFeedback: true)
+        enqueueROIRefinement()
     }
 
     private func createSEGFromLegacyBrushROI() {
@@ -2256,8 +2309,6 @@ final class MetalViewerWindowController: NSWindowController, NSSplitViewDelegate
             return
         }
 
-        pendingStudyROIPreviewWorkItem?.cancel()
-        pendingStudyROIPreviewWorkItem = nil
         studyROIStore.cancelProvisionalSphere()
         setStudyROIEditingMode(.inactive, in: nil)
         isStudyROIRefinementInProgress = true
@@ -2323,143 +2374,181 @@ final class MetalViewerWindowController: NSWindowController, NSSplitViewDelegate
         }
     }
 
-    private func scheduleInteractiveROIRefinement(preview: Bool) {
-        if preview {
-            guard pendingStudyROIPreviewWorkItem == nil,
-                  isStudyROIPreviewInFlight == false else { return }
-            let workItem = DispatchWorkItem { [weak self] in
-                self?.pendingStudyROIPreviewWorkItem = nil
-                self?.enqueueROIRefinement(
-                    preview: true,
-                    interaction: true,
-                    showsFeedback: false
-                )
-            }
-            pendingStudyROIPreviewWorkItem = workItem
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.045, execute: workItem)
-        } else {
-            pendingStudyROIPreviewWorkItem?.cancel()
-            pendingStudyROIPreviewWorkItem = nil
-            enqueueROIRefinement(
-                preview: false,
-                interaction: true,
-                showsFeedback: false
-            )
-        }
-    }
-
-    private func enqueueROIRefinement(
-        preview: Bool,
-        interaction: Bool,
-        showsFeedback: Bool
-    ) {
+    private func enqueueROIRefinement() {
         guard let storedROI = studyROIStore.selectedROI,
-              let activePaneView else {
-            if showsFeedback { NSSound.beep() }
-            return
-        }
-        // External DICOM SEGs contain a precise voxel mask but no Horos authoring
-        // landmarks. Give the refinement request a movable boundary scaffold
-        // without mutating the stored ROI unless a successful result is applied.
-        let preservesEstablishedBoundary = storedROI.voxelField?.isValid == true
-            && (storedROI.automaticAnchorCount > 0 || storedROI.manualAnchorCount > 0)
-        var roi = storedROI
-        roi.seedAutomaticBoundaryScaffoldIfNeeded()
-        if showsFeedback, isStudyROIRefinementInProgress {
+              let activePaneView,
+              !isStudyROIRefinementInProgress,
+              !studyROIStore.hasProvisionalEdits else {
             NSSound.beep()
             return
         }
-
+        let sourceStore = studyROIStore
+        let previewIdentifier = UUID()
+        // External DICOM SEGs contain a precise voxel mask but no Horos authoring
+        // landmarks. Give the refinement request a movable boundary scaffold
+        // without mutating the stored ROI unless a successful result is applied.
+        var roi = storedROI
+        roi.seedAutomaticBoundaryScaffoldIfNeeded()
         let targetSeries = activePaneView.activeWindowLevelSeries
         guard let currentToCanonical = selectedROICurrentToCanonicalTransform(for: targetSeries) else {
-            if showsFeedback {
-                NSSound.beep()
-                presentROIRefinementMessage(
-                    title: NSLocalizedString("Register This Series First", comment: ""),
-                    detail: NSLocalizedString(
-                        "The displayed series must be registered to the ROI source series before it can refine the ROI.",
-                        comment: ""
-                    )
+            NSSound.beep()
+            presentROIRefinementMessage(
+                title: NSLocalizedString("Register This Series First", comment: ""),
+                detail: NSLocalizedString(
+                    "The displayed series must be registered to the ROI source series before it can refine the ROI.",
+                    comment: ""
                 )
-            }
+            )
             return
         }
 
-        if showsFeedback {
-            setStudyROIEditingMode(.inactive, in: nil)
-            isStudyROIRefinementInProgress = true
-            setStudyROIRefinementIndicatorVisible(true)
-        }
-        if preview { isStudyROIPreviewInFlight = true }
+        setStudyROIEditingMode(.inactive, in: nil)
+        isStudyROIRefinementInProgress = true
+        setStudyROIRefinementIndicatorVisible(true)
         studyROIRefinementGeneration &+= 1
         let generation = studyROIRefinementGeneration
+        let roiRevision = studyROIStore.trainingRevision(for: storedROI.id)
         let request = MetalStudyROIRefinementRequest(
             roi: roi,
             pixList: targetSeries.loadedPixList(),
-            canonicalToSeriesWorld: simd_inverse(currentToCanonical),
-            preservesEstablishedBoundary: preservesEstablishedBoundary
+            canonicalToSeriesWorld: simd_inverse(currentToCanonical)
         )
+        studyROIFinalRefinementsInFlight += 1
+        reloadStudyROIMenu()
         studyROIRefinementQueue.async { [weak self] in
-            let result = request.run(
-                preview: preview,
-                reusePreparedConstraints: interaction
-            )
+            let shouldRun = DispatchQueue.main.sync {
+                guard let self, self.studyROIRefinementGeneration == generation,
+                      self.studyROIStore === sourceStore,
+                      !self.studyROIStore.hasProvisionalEdits else { return false }
+                return self.studyROIStore.trainingRevision(for: storedROI.id) == roiRevision
+            }
+            let result = shouldRun ? request.run(
+                onAcceptedPass: { [weak self] progress in
+                    return MetalViewerWindowController.deliverROIRefinementPreview(
+                        progress, sourceROI: storedROI, sourceStore: sourceStore,
+                        sourceRevision: roiRevision, generation: generation, requestIdentifier: previewIdentifier,
+                        controller: { [weak self] in self }
+                    )
+                }
+            ) : nil
             let failureDetail = request.failureDetail
+            let acceptedSteps = request.acceptedIterationCount
             DispatchQueue.main.async {
                 guard let self else { return }
-                if showsFeedback {
-                    self.isStudyROIRefinementInProgress = false
+                self.studyROIFinalRefinementsInFlight -= 1
+                if self.studyROIFinalRefinementsInFlight == 0 {
                     self.setStudyROIRefinementIndicatorVisible(false)
                 }
-                if preview { self.isStudyROIPreviewInFlight = false }
+                self.isStudyROIRefinementInProgress = false
+                self.reloadStudyROIMenu()
+                self.paneViews.forEach { $0.clearStudyROIRefinementPreview(requestIdentifier: previewIdentifier) }
                 guard generation == self.studyROIRefinementGeneration else { return }
+                guard self.studyROIStore === sourceStore,
+                      !self.studyROIStore.hasProvisionalEdits,
+                      self.studyROIStore.trainingRevision(for: storedROI.id) == roiRevision,
+                      let currentROI = self.studyROIStore.rois.first(where: { $0.id == storedROI.id }),
+                      currentROI.hasSameTrainingContent(as: storedROI) else {
+                    self.presentROIRefinementMessage(
+                        title: NSLocalizedString("ROI Changed During Refinement", comment: ""),
+                        detail: NSLocalizedString(
+                            "The refinement result was not applied because the ROI was edited while the image was being analyzed.",
+                            comment: ""
+                        )
+                    )
+                    return
+                }
                 guard let result else {
-                    if showsFeedback {
-                        self.presentROIRefinementMessage(
-                            title: NSLocalizedString("ROI Refinement Could Not Be Completed", comment: ""),
-                            detail: failureDetail ?? NSLocalizedString(
-                                "The refinement could not produce a reliable result for the current ROI.",
-                                comment: ""
-                            )
+                    self.presentROIRefinementMessage(
+                        title: NSLocalizedString("ROI Refinement Could Not Be Completed", comment: ""),
+                        detail: failureDetail ?? NSLocalizedString(
+                            "The refinement could not produce a reliable result for the current ROI.",
+                            comment: ""
                         )
-                    }
+                    )
                     return
                 }
-                guard self.studyROIStore.rois.first(where: { $0.id == storedROI.id }) == storedROI else {
-                    if showsFeedback {
-                        self.presentROIRefinementMessage(
-                            title: NSLocalizedString("ROI Changed During Refinement", comment: ""),
-                            detail: NSLocalizedString(
-                                "The refinement result was not applied because the ROI was edited while the image was being analyzed.",
-                                comment: ""
-                            )
-                        )
-                    }
+                guard acceptedSteps > 0 else {
+                    self.toolbarView.updateStatus(
+                        NSLocalizedString("No safe image-boundary adjustment found; ROI unchanged.", comment: "")
+                    )
                     return
                 }
-                if preview {
-                    self.studyROIStore.applyInteractiveImageRefinement(
-                        result.automaticAnchors,
-                        voxelField: result.voxelField,
-                        to: result.roiIdentifier
-                    )
-                } else if interaction {
-                    self.studyROIStore.applyAutomaticImageRefinement(
-                        result.automaticAnchors,
-                        voxelField: result.voxelField,
-                        measuredVolumeMM3: result.volumeMM3,
-                        to: result.roiIdentifier
-                    )
-                } else {
-                    self.studyROIStore.applyImageRefinement(
-                        result.automaticAnchors,
-                        voxelField: result.voxelField,
-                        measuredVolumeMM3: result.volumeMM3,
-                        to: result.roiIdentifier
-                    )
-                }
+                self.studyROIStore.applyImageRefinement(
+                    result.automaticAnchors,
+                    voxelField: result.voxelField,
+                    measuredVolumeMM3: result.volumeMM3,
+                    to: result.roiIdentifier
+                )
+                self.updateToolbarStatus()
+                self.toolbarView.updateStatus(String(
+                    format: NSLocalizedString("ROI boundary refined in %ld small steps.", comment: ""),
+                    acceptedSteps
+                ))
             }
         }
+    }
+
+    private func canContinueROIRefinementPreview(
+        sourceROI: MetalStudyROI,
+        sourceStore: MetalStudyROIStore,
+        sourceRevision: UInt64,
+        generation: Int
+    ) -> Bool {
+        precondition(Thread.isMainThread)
+        guard generation == studyROIRefinementGeneration, studyROIStore === sourceStore,
+              !sourceStore.hasProvisionalEdits,
+              sourceStore.trainingRevision(for: sourceROI.id) == sourceRevision,
+              let current = sourceStore.rois.first(where: { $0.id == sourceROI.id }),
+              current.hasSameTrainingContent(as: sourceROI) else { return false }
+        return true
+    }
+
+    private nonisolated static func deliverROIRefinementPreview(
+        _ progress: MetalStudyROIRefinementProgress,
+        sourceROI: MetalStudyROI,
+        sourceStore: MetalStudyROIStore,
+        sourceRevision: UInt64,
+        generation: Int,
+        requestIdentifier: UUID,
+        controller: @escaping @MainActor @Sendable () -> MetalViewerWindowController?
+    ) -> Bool {
+        precondition(!Thread.isMainThread)
+        let delivery = MetalROIRefinementPreviewDelivery()
+        DispatchQueue.main.async {
+            guard let owner = controller(), progress.roiIdentifier == sourceROI.id,
+                  owner.canContinueROIRefinementPreview(
+                    sourceROI: sourceROI, sourceStore: sourceStore,
+                    sourceRevision: sourceRevision, generation: generation
+                  ) else {
+                delivery.finish(false)
+                return
+            }
+            // This copy belongs to drawing only. The store, persistence,
+            // training content revision and undo history remain untouched.
+            var preview = sourceROI
+            preview.applyPreviewField(progress.voxelField)
+            preview.volumeMM3 = progress.volumeMM3
+            for pane in owner.paneViews {
+                pane.setStudyROIRefinementPreview(
+                    preview, store: sourceStore, sourceRevision: sourceRevision, requestIdentifier: requestIdentifier
+                )
+            }
+            owner.toolbarView.updateStatus(String(
+                format: NSLocalizedString("Refining ROI boundary: pass %ld of %ld.", comment: ""),
+                progress.acceptedPass, progress.maximumPasses
+            ))
+            // Backpressure lets AppKit render each accepted contour rather than
+            // coalescing a fast sequence into the last frame. Only the worker
+            // waits, and it has already released the GPU workspace lock.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 30.0) {
+                let shouldContinue = controller()?.canContinueROIRefinementPreview(
+                    sourceROI: sourceROI, sourceStore: sourceStore,
+                    sourceRevision: sourceRevision, generation: generation
+                ) ?? false
+                delivery.finish(shouldContinue)
+            }
+        }
+        return delivery.wait()
     }
 
     private func setStudyROIRefinementIndicatorVisible(_ isVisible: Bool) {
@@ -2493,6 +2582,206 @@ final class MetalViewerWindowController: NSWindowController, NSSplitViewDelegate
             alert.beginSheetModal(for: window)
         } else {
             alert.runModal()
+        }
+    }
+
+    @discardableResult
+    private func chooseTrainingRepository() -> Bool {
+        guard !trainingApprovalStore.isExporting else { return false }
+        let panel = NSOpenPanel()
+        panel.title = NSLocalizedString("Choose a Private Training Data Location", comment: "")
+        panel.message = NSLocalizedString(
+            "A private HorosROITraining folder will hold original patient DICOM images and approved masks. Choose authorized encrypted storage, not a source-code repository or shared public folder.",
+            comment: ""
+        )
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, var parent = panel.url else { return false }
+        if parent.lastPathComponent == "HorosROITraining" { parent.deleteLastPathComponent() }
+        do {
+            try trainingApprovalStore.configure(parentDirectory: parent)
+            return true
+        } catch {
+            presentROIRefinementMessage(
+                title: NSLocalizedString("Training Repository Unavailable", comment: ""),
+                detail: NSLocalizedString("The location could not be opened as a private training repository. Check access and available space.", comment: "")
+            )
+            return false
+        }
+    }
+
+    private func approveSelectedROIForTraining() {
+        let context = activePatientContext
+        let store = context.roiStore
+        guard let roi = store.selectedROI, !store.hasProvisionalEdits,
+              !trainingApprovalStore.isExporting,
+              !isStudyROIRefinementInProgress,
+              studyROIFinalRefinementsInFlight == 0 else { return }
+        if trainingApprovalStore.rootURL == nil || trainingApprovalStore.repositoryError != nil {
+            guard chooseTrainingRepository() else { return }
+        }
+        let defaults = UserDefaults.standard
+        let reviewer = NSTextField(string: defaults.string(forKey: "HorosTrainingReviewerID") ?? "")
+        let cohort = NSTextField(string: defaults.string(forKey: "HorosTrainingCohort") ?? "")
+        let definition = NSTextField(string: defaults.string(forKey: "HorosTrainingLabelDefinition") ?? "")
+        let permission = NSButton(checkboxWithTitle: NSLocalizedString("I am authorized to use these images and labels for training.", comment: ""), target: nil, action: nil)
+        let reviewed = NSButton(checkboxWithTitle: NSLocalizedString("I reviewed the complete 3D lesion and the surrounding review region.", comment: ""), target: nil, action: nil)
+        let complete = NSButton(checkboxWithTitle: NSLocalizedString("The source series is fully retrieved and contains the complete lesion.", comment: ""), target: nil, action: nil)
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        for (title, field) in [
+            ("Reviewer identifier or alias", reviewer),
+            ("Tumour type and cohort", cohort),
+            ("Boundary definition and version", definition)
+        ] {
+            stack.addArrangedSubview(NSTextField(labelWithString: NSLocalizedString(title, comment: "")))
+            field.widthAnchor.constraint(equalToConstant: 520).isActive = true
+            stack.addArrangedSubview(field)
+        }
+        for checkbox in [permission, reviewed, complete] { stack.addArrangedSubview(checkbox) }
+        stack.frame = NSRect(x: 0, y: 0, width: 560, height: 260)
+        let halfExtent = roi.trainingReviewHalfExtentMM
+        let alert = NSAlert()
+        alert.messageText = NSLocalizedString("Approve ROI for Training", comment: "")
+        alert.informativeText = String(
+            format: NSLocalizedString(
+                "Save a separate, immutable training example for \"%@\". Review the entire lesion in all planes and the patient-LPS cube centred on the ROI, extending %.1f mm in each direction (lesion bounds plus 10 mm). Only source voxels inside this region are labelled as reviewed.\n\nOriginal DICOM copies retain patient identifiers. This does not train a model, upload data, or change ROI editing/autosave. Reapproval supersedes the previous example.",
+                comment: ""
+            ), roi.name, halfExtent
+        )
+        alert.accessoryView = stack
+        alert.addButton(withTitle: NSLocalizedString("Approve and Save", comment: ""))
+        alert.addButton(withTitle: NSLocalizedString("Cancel", comment: ""))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let reviewerID = reviewer.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cohortID = cohort.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let labelDefinition = definition.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard permission.state == .on, reviewed.state == .on, complete.state == .on,
+              !reviewerID.isEmpty, !cohortID.isEmpty, !labelDefinition.isEmpty else {
+            presentROIRefinementMessage(
+                title: NSLocalizedString("Approval Not Saved", comment: ""),
+                detail: NSLocalizedString("Enter a reviewer, cohort, and versioned boundary definition, and confirm all three review/permission statements.", comment: "")
+            )
+            return
+        }
+        do {
+            guard !store.hasProvisionalEdits, studyROIFinalRefinementsInFlight == 0,
+                  let current = store.rois.first(where: { $0.id == roi.id }),
+                  current.hasSameTrainingContent(as: roi),
+                  let source = context.study.series.first(where: {
+                      $0.identifier == roi.sourceSeriesIdentifier && !$0.isDICOMSegmentation
+                  }) else {
+                throw MetalSegmentationApprovalStore.Failure(message: "The ROI changed or its exact source series is unavailable. Review it again.")
+            }
+            let sources = try trainingSourceReferences(for: source)
+            guard sources.count == source.expectedSourceFrameCount else {
+                throw MetalSegmentationApprovalStore.Failure(message: "The local source frame list is incomplete. Finish retrieval before approval.")
+            }
+            let revision = store.trainingRevision(for: roi.id)
+            let request = MetalSegmentationApprovalStore.Request(
+                roi: current, corrections: store.trainingCorrectionSnapshots(for: roi.id),
+                sources: sources, reviewerID: reviewerID, cohort: cohortID, labelDefinition: labelDefinition,
+                permissionConfirmed: permission.state == .on,
+                complete3DReviewConfirmed: reviewed.state == .on,
+                sourceSeriesCompleteConfirmed: complete.state == .on
+            )
+            defaults.set(reviewerID, forKey: "HorosTrainingReviewerID")
+            defaults.set(cohortID, forKey: "HorosTrainingCohort")
+            defaults.set(labelDefinition, forKey: "HorosTrainingLabelDefinition")
+            trainingApprovalStore.approve(request, isStillCurrent: { [weak self, weak context, weak source] in
+                guard let self, let context, let source, self.window?.isVisible == true,
+                      self.patientContexts.contains(where: { $0 === context }),
+                      context.roiStore.trainingRevision(for: roi.id) == revision, !context.roiStore.hasProvisionalEdits,
+                      self.studyROIFinalRefinementsInFlight == 0,
+                      context.study.series.contains(where: { $0 === source }),
+                      let current = context.roiStore.rois.first(where: { $0.id == roi.id }),
+                      current.hasSameTrainingContent(as: roi),
+                      let refreshedSources = try? self.trainingSourceReferences(for: source) else { return false }
+                return refreshedSources == sources
+            }, completion: { [weak self] result in
+                guard let self, self.window?.isVisible == true else { return }
+                switch result {
+                case .success:
+                    self.presentROIRefinementMessage(
+                        title: NSLocalizedString("Training Approval Saved", comment: ""),
+                        detail: NSLocalizedString("The reviewed ROI and immutable source images were saved locally. No model has been trained and the clinical ROI/autosave is unchanged.", comment: "")
+                    )
+                case .failure(let error):
+                    self.presentROIRefinementMessage(
+                        title: NSLocalizedString("Training Approval Not Saved", comment: ""),
+                        detail: error.localizedDescription
+                    )
+                }
+            })
+        } catch {
+            presentROIRefinementMessage(
+                title: NSLocalizedString("Training Approval Not Saved", comment: ""),
+                detail: (error as? MetalSegmentationApprovalStore.Failure)?.message
+                    ?? NSLocalizedString("The source snapshot could not be prepared.", comment: "")
+            )
+        }
+    }
+
+    private func trainingSourceReferences(for series: MetalViewerSeries) throws -> [MetalSegmentationApprovalStore.SourceReference] {
+        try series.loadedPixList().map { pix in
+            guard let path = pix.srcFile, !path.isEmpty,
+                  let revision = SwiftDICOMFileRevision(contentsOfFile: path) else {
+                throw MetalSegmentationApprovalStore.Failure(message: "A source image is unavailable. Reload the fully retrieved series.")
+            }
+            return MetalSegmentationApprovalStore.SourceReference(
+                path: path, frameIndex: max(Int(pix.frameNo), 0), revisionKey: revision.cacheKey
+            )
+        }
+    }
+
+    private func withdrawSelectedTrainingApproval() {
+        let selectedROI = studyROIStore.selectedROI
+        guard trainingApprovalStore.canWithdraw(for: selectedROI) else { return }
+        let choices = trainingApprovalStore.withdrawalChoices(preferredROI: selectedROI)
+        let approval = NSPopUpButton(frame: .zero, pullsDown: false)
+        let formatter = DateFormatter()
+        formatter.dateStyle = .short
+        formatter.timeStyle = .medium
+        for choice in choices {
+            let title = "\(choice.roiName) | \(formatter.string(from: Date(timeIntervalSince1970: choice.committedAt))) | \(choice.identifier.uuidString.prefix(8))"
+            approval.addItem(withTitle: title)
+            approval.lastItem?.representedObject = choice.identifier
+        }
+        let reviewer = NSTextField(string: UserDefaults.standard.string(forKey: "HorosTrainingReviewerID") ?? "")
+        let reason = NSTextField(string: "")
+        let stack = NSStackView(views: [
+            NSTextField(labelWithString: NSLocalizedString("Saved approval (current ROI preferred)", comment: "")), approval,
+            NSTextField(labelWithString: NSLocalizedString("Reviewer identifier", comment: "")), reviewer,
+            NSTextField(labelWithString: NSLocalizedString("Withdrawal reason", comment: "")), reason
+        ])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        let fields: [NSView] = [approval, reviewer, reason]
+        for view in fields { view.widthAnchor.constraint(equalToConstant: 520).isActive = true }
+        stack.frame = NSRect(x: 0, y: 0, width: 520, height: 190)
+        let alert = NSAlert()
+        alert.messageText = NSLocalizedString("Withdraw Training Approval", comment: "")
+        alert.informativeText = NSLocalizedString("Withdraw the selected saved approval, including one whose clinical ROI was deleted. Its audit record and the clinical ROI remain unchanged. Older superseded approvals do not become active again. This cannot remove its influence from a model already trained on it.", comment: "")
+        alert.accessoryView = stack
+        alert.addButton(withTitle: NSLocalizedString("Withdraw", comment: ""))
+        alert.addButton(withTitle: NSLocalizedString("Cancel", comment: ""))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            guard let approvalID = approval.selectedItem?.representedObject as? UUID else { return }
+            try trainingApprovalStore.withdraw(
+                approvalID: approvalID, reviewerID: reviewer.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+                reason: reason.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        } catch {
+            presentROIRefinementMessage(
+                title: NSLocalizedString("Withdrawal Not Saved", comment: ""),
+                detail: (error as? MetalSegmentationApprovalStore.Failure)?.message
+                    ?? NSLocalizedString("Check training repository access and free space.", comment: "")
+            )
         }
     }
 

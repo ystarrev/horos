@@ -39,30 +39,34 @@ class Metal4ROIRefinementTests(unittest.TestCase):
         self.assertIn("return Workspace(count: count, device: device)", SOLVER)
         self.assertNotRegex(SOLVER, r"\bMTLCommandQueue\b|\bMTLCommandBuffer\b|waitUntilCompleted|makeCommandQueue\(")
 
-    def test_existing_roi_lock_covers_solve_warm_start_and_cpu_result(self):
+    def test_existing_roi_lock_covers_fresh_initialization_solve_and_cpu_result(self):
         self.assert_order(FIELD, "state.lock.lock()", "defer { state.lock.unlock() }",
-                          "let reusesWarmSolution = state.hasWarmSolution", "guard solveRandomWalker(",
-                          "state.hasWarmSolution = true", "solver.quantizedProbabilities(in: state.workspace)")
+                          "state.solutionGeneration &+= 1",
+                          "let source = initialProbabilities(grid: grid)", "solver.initializeProbabilities(",
+                          "solver.quantizedProbabilities(in: state.workspace)", "guard solveRandomWalker(",
+                          "solver.restoreProbabilities(Data(acceptedBytes)")
+        self.assertNotIn("reusesWarmSolution", FIELD)
+        self.assertNotIn("hasWarmSolution", SOURCE)
         self.assertIn("precondition(!Thread.isMainThread)", SOLVE)
         controller = (SOURCES / "MetalViewerWindowController.swift").read_text()
         enqueue = declaration("private func enqueueROIRefinement(", controller)
-        self.assert_order(enqueue, "studyROIRefinementQueue.async", "let result = request.run(",
+        self.assert_order(enqueue, "studyROIRefinementQueue.async", "request.run(",
                           "DispatchQueue.main.async", "guard generation == self.studyROIRefinementGeneration")
         self.assertIn("if let state = roiStates[identifier] { return state }", SOURCE)
 
-    def test_warm_start_copies_and_input_checks_are_preserved(self):
+    def test_last_accepted_probabilities_are_uploaded_and_input_checks_are_preserved(self):
         for check in ("count > 0", "fixedValues.count == count", "edgeBuffers.count == count",
-                      "workspace.count == count", "initialValues?.count != count"):
+                      "workspace.count == count", "initialValues.count == count"):
             self.assertLess(SOLVE.index(check), SOLVE.index("workspace.allocator.reset()"))
-        self.assert_order(SOLVE, "copy(fixedValues, to: workspace.fixed)", "if reuseProbability {",
-                          "copy(workspace.probability, to: workspace.initial, byteCount: byteCount)",
-                          "else if let initialValues", "copy(initialValues, to: workspace.probability)",
+        self.assert_order(SOLVE, "copy(fixedValues, to: workspace.fixed)", "copy(initialValues, to: workspace.probability)",
                           "copy(initialValues, to: workspace.initial)", "commandBuffer.beginCommandBuffer(")
+        self.assertIn("initialValues: [Float]", SOLVE)
+        self.assertNotIn("reuseProbability", SOLVE)
         self.assertIn("priorWeight: max(priorWeight, 0)", SOLVE)
-        self.assertIn("relaxation: 1.35", SOLVE)
+        self.assertIn("relaxation: 0.5", SOLVE)
 
     def test_shader_bindings_and_strong_resource_lifetimes_match(self):
-        self.assertIn("descriptor.maxBufferBindCount = 7", WORKSPACE)
+        self.assertIn("descriptor.maxBufferBindCount = 10", WORKSPACE)
         self.assertIn("descriptor.initializeBindings = true", WORKSPACE)
         buffers = ("workspace.probability", "workspace.fixed", "workspace.initial", "edgeBuffers.x",
                    "edgeBuffers.y", "edgeBuffers.z", "workspace.phaseUniforms")
@@ -143,7 +147,7 @@ class Metal4ROIRefinementTests(unittest.TestCase):
                           "let submittedAt = MetalPerformanceTrace.begin()", "commandQueue.commit(",
                           "let waitStartedAt = MetalPerformanceTrace.begin()", "workspace.completion.wait()",
                           'MetalPerformanceTrace.completed(feedback, operation: "roi.refinement", since: startedAt,')
-        self.assertEqual(SOLVER.count("addFeedbackHandler"), 1)
+        self.assertEqual(SOLVE.count("addFeedbackHandler"), 1)
         self.assertNotIn("MetalPerformanceTrace.track(", SOLVER)
         self.assertNotIn("UserDefaults", SOLVER)
 

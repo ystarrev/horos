@@ -1401,7 +1401,6 @@ final class MetalViewerPaneView: NSView {
     var registrationSupportSelectionProvider: ((MetalViewerSeries, MetalViewerSeries) -> MetalViewerRegistrationSupportSelection?)?
     var registrationTransformDidComplete: ((MetalViewerSeries, MetalViewerSeries, MetalViewerRegistrationWorldTransform) -> Void)?
     var studyROIEditingModeDidChange: ((MetalStudyROIEditingMode) -> Void)?
-    var studyROIRefinementHandler: ((Bool) -> Void)?
     var mprRotationDidChange: ((simd_quatf) -> Void)?
     var patientPointPlacementHandler: ((SIMD3<Double>) -> Void)? {
         didSet { metalView?.patientPointPlacementHandler = patientPointPlacementHandler }
@@ -1725,9 +1724,6 @@ final class MetalViewerPaneView: NSView {
         metalView.studyROIEditingModeDidChange = { [weak self] mode in
             self?.studyROIEditingMode = mode
             self?.studyROIEditingModeDidChange?(mode)
-        }
-        metalView.studyROIRefinementHandler = { [weak self] preview in
-            self?.studyROIRefinementHandler?(preview)
         }
         metalView.mprRotationDidChange = { [weak self] rotation in
             self?.mprRotationDidChange?(rotation)
@@ -2363,6 +2359,22 @@ final class MetalViewerPaneView: NSView {
 
     func refreshStudyROIOverlay() {
         metalView?.refreshStudyROIOverlay()
+    }
+
+    func setStudyROIRefinementPreview(
+        _ roi: MetalStudyROI,
+        store: MetalStudyROIStore,
+        sourceRevision: UInt64,
+        requestIdentifier: UUID
+    ) {
+        guard studyROIStore === store else { return }
+        metalView?.setStudyROIRefinementPreview(
+            roi, sourceRevision: sourceRevision, requestIdentifier: requestIdentifier
+        )
+    }
+
+    func clearStudyROIRefinementPreview(requestIdentifier: UUID? = nil) {
+        metalView?.clearStudyROIRefinementPreview(requestIdentifier: requestIdentifier)
     }
 
     func setStudyROISurfaceOpacity(_ opacity: Float) {

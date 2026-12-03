@@ -86,14 +86,24 @@ class MetalPerformanceTraceTests(unittest.TestCase):
         self.assertLess(submit.index("options.addFeedbackHandler"), submit.index("queue.commit("))
         self.assertNotIn("MetalPerformanceTrace.track(", resources)
         for signature, name in (("directionalMetricValue", "directional"),
-                                ("primaryMetricValues", "batch"),
-                                ("registrationSupportMetricValues", "support")):
+                                ("primaryMetricValues", "batch")):
             method = renderer.split(f"private func {signature}(", 1)[1].split("\n    }", 1)[0]
             self.assertIn("let performanceStartedAt = MetalPerformanceTrace.begin()", method)
-            self.assertIn(f'operation: "registration.{name}"', method)
+            self.assertIn(f'operation: supportBatch == nil ? "registration.{name}" : "registration.combined"', method)
             self.assertNotIn("MetalPerformanceTrace.track(", method)
             self.assertEqual(method.count("job.performCompute("), 1)
             self.assertNotIn("addFeedbackHandler", method)
+        support = declaration("private func registrationSupportMetricValues(", renderer)
+        self.assertIn('operation: "registration.support", since: batch.startedAt', support)
+        self.assertEqual(support.count("job.performCompute("), 1)
+        self.assertLess(support.index("guard completed, job.isCancelled == false"),
+                        support.index("batch.completed = true"))
+        result = declaration("static func registrationResult(", TRACE)
+        self.assertLess(result.index("guard let startedAt"), result.index("NSLog("))
+        self.assertIn("REGPERF result total=", result)
+        self.assertIn("translationWorld.x", result)
+        self.assertIn("rotationRadians.x", result)
+        self.assertIn("MetalPerformanceTrace.registrationResult(", renderer)
 
     def test_rendering_and_volume_preparation_are_traced_before_commit(self):
         for filename, operations in (

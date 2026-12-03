@@ -1792,6 +1792,9 @@ final class MetalViewerPaneView: NSView {
         reloadTumourSeeds()
         metalView.setDisplayMode(displayMode)
         referenceLineOverlay.showsScales = displayMode == .stack2D && annotationLevel != .none
+        metalView.renderer.registrationProgressStateDidChange = { [weak self] state in
+            self?.updateCurrentStateDescription(rendererState: state)
+        }
         metalView.renderer.registrationDidChange = { [weak self] isRunning, message, progress in
             guard let self else { return }
             self.registrationIsRunning = isRunning

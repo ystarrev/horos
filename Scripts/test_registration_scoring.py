@@ -46,11 +46,15 @@ class RegistrationScoringTests(unittest.TestCase):
         self.assertNotRegex(SCORER, r"\b(?:DCMPix|NSManagedObject|MTLBuffer)\b|\.async\b")
 
     def test_all_readback_paths_score_only_after_gpu_completion(self):
-        for name in ("directionalMetricValue", "primaryMetricValues", "registrationSupportMetricValues"):
+        for name in ("directionalMetricValue", "primaryMetricValues"):
             body = declaration(f"private func {name}(", RENDERER)
             self.assertLess(body.index("guard completed, job.isCancelled == false"),
                             body.index("job.histogramScorer.scores("))
             self.assertIn("mindMetricComponents(", body)
+        read = declaration("private func readRegistrationSupportBatch(", RENDERER)
+        self.assertLess(read.index("guard batch.completed, job.isCancelled == false"),
+                        read.index("job.histogramScorer.scores("))
+        self.assertIn("mindMetricComponents(", read)
         job = declaration("private final class RegistrationJob", RENDERER)
         self.assertIn("let histogramScorer = RegistrationHistogramScorer(bins: registrationHistogramBins)", job)
 
@@ -99,7 +103,7 @@ class RegistrationScoringTests(unittest.TestCase):
                                     visits[candidate, x, y, z] += 1
                 self.assertEqual(len(visits), candidate_count * nx * ny * nz)
                 self.assertEqual(set(visits.values()), {1})
-        for name in ("primaryMetricValues", "registrationSupportMetricValues"):
+        for name in ("primaryMetricValues", "encodeRegistrationSupportBatch"):
             body = declaration(f"private func {name}(", RENDERER)
             self.assertNotIn(".z * candidateTileCount +", body)
             self.assertIn("* candidateTileCount", body)
@@ -132,12 +136,16 @@ class RegistrationScoringTests(unittest.TestCase):
 
     def test_cpu_scoring_and_total_timings_include_previously_unmeasured_work(self):
         for name, label in (("directionalMetricValue", "directional"),
-                            ("primaryMetricValues", "batch"),
-                            ("registrationSupportMetricValues", "support")):
+                            ("primaryMetricValues", "batch")):
             body = declaration(f"private func {name}(", RENDERER)
             self.assertLess(body.index("guard completed, job.isCancelled == false"), body.index("let scoringStartedAt"))
             self.assertLess(body.index("let scoringStartedAt"), body.index("job.histogramScorer.scores("))
             self.assertIn(f'MetalPerformanceTrace.end("registration.{label}.cpu_score"', body)
+        read = declaration("private func readRegistrationSupportBatch(", RENDERER)
+        self.assertLess(read.index("guard batch.completed, job.isCancelled == false"),
+                        read.index("let scoringStartedAt"))
+        self.assertLess(read.index("let scoringStartedAt"), read.index("job.histogramScorer.scores("))
+        self.assertIn('MetalPerformanceTrace.end("registration.support.cpu_score"', read)
         run = declaration("private func runRegistration(", RENDERER)
         self.assertIn('"registration.optimize.total"', run)
         self.assertIn('"registration.cancelled.total"', run)

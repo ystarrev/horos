@@ -310,6 +310,7 @@ private final class RegistrationGPUResources {
 private final class RegistrationJob: @unchecked Sendable {
     enum WorkingBufferSlot: Hashable {
         case histogram
+        case supportHistogram
         case uniforms(Int)
         case blockMatches
     }
@@ -649,6 +650,35 @@ private struct RegistrationSupportMetricPair {
     let movingWindow: MetalViewerWindowLevel
     let usesReverseTransform: Bool
     let weight: Float
+}
+
+private final class PreparedRegistrationSupportBatch {
+    let pairs: [RegistrationSupportMetricPair]
+    let candidateCount: Int
+    let options: SIMD4<Float>
+    let uniformBuffers: [MTLBuffer]
+    let histogramBuffer: MTLBuffer
+    let fixedSampleGridSizes: [SIMD3<Int>]
+    let movingSampleGridSizes: [SIMD3<Int>]
+    let startedAt: CFTimeInterval?
+    // Only the registration worker reads or writes this, after its existing GPU wait.
+    var completed = false
+
+    init(
+        pairs: [RegistrationSupportMetricPair], candidateCount: Int, options: SIMD4<Float>,
+        uniformBuffers: [MTLBuffer], histogramBuffer: MTLBuffer,
+        fixedSampleGridSizes: [SIMD3<Int>], movingSampleGridSizes: [SIMD3<Int>],
+        startedAt: CFTimeInterval?
+    ) {
+        self.pairs = pairs
+        self.candidateCount = candidateCount
+        self.options = options
+        self.uniformBuffers = uniformBuffers
+        self.histogramBuffer = histogramBuffer
+        self.fixedSampleGridSizes = fixedSampleGridSizes
+        self.movingSampleGridSizes = movingSampleGridSizes
+        self.startedAt = startedAt
+    }
 }
 
 private struct RegistrationBlockMatchingPair {
@@ -1320,6 +1350,7 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
     var stateDidChange: ((String) -> Void)?
     var mprRotationDidChange: ((simd_quatf) -> Void)?
     var registrationDidChange: ((Bool, String, Float) -> Void)?
+    var registrationProgressStateDidChange: ((String) -> Void)?
     var registrationTransformDidComplete: ((MetalViewerRegistrationWorldTransform) -> Void)?
     var windowLevelStateDidChange: ((MetalViewerWindowLevelState) -> Void)?
     var overlayWindowLevelStateDidChange: ((MetalViewerWindowLevelState) -> Void)?
@@ -5981,6 +6012,11 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
             )
             guard job.isCancelled == false else { return }
 
+            MetalPerformanceTrace.registrationResult(
+                since: optimizationStartedAt, metric: result.metric,
+                translationWorld: result.state.translationWorld,
+                rotationRadians: result.state.rotationRadians
+            )
             DispatchQueue.main.async {
                 guard job.isCancelled == false,
                       job.generation == self.registrationGeneration,
@@ -7499,6 +7535,10 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
     ) {
         DispatchQueue.main.async { [weak self] in
             guard let self, generation == self.registrationGeneration else { return }
+            let needsImageUpdate = self.overlayTranslationWorld != state.translationWorld
+                || self.overlayRotationRadians != state.rotationRadians
+                || self.registrationInProgress != inProgress
+                || inProgress == false
             self.overlayTranslationWorld = state.translationWorld
             self.overlayRotationRadians = state.rotationRadians
             self.overlayTranslationPixels = self.currentOverlayTranslationPixels(for: state.translationWorld)
@@ -7520,7 +7560,11 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                 displayMessage = baseMessage
             }
             self.registrationStatusMessage = statusMessage
-            self.stateDidChange?(self.stateDescription)
+            if needsImageUpdate {
+                self.stateDidChange?(self.stateDescription)
+            } else {
+                self.registrationProgressStateDidChange?(self.stateDescription)
+            }
             self.registrationDidChange?(inProgress, displayMessage, self.registrationProgress)
             if inProgress == false,
                let residualError,
@@ -7603,7 +7647,8 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         totalLevels: Int,
         useBoneOnly: Bool,
         samplingStride requestedSamplingStride: SIMD3<Int>,
-        job: RegistrationJob
+        job: RegistrationJob,
+        supportBatch: PreparedRegistrationSupportBatch? = nil
     ) -> Float {
         guard job.isCancelled == false else { return .greatestFiniteMagnitude }
         let performanceStartedAt = MetalPerformanceTrace.begin()
@@ -7651,15 +7696,20 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         )
         let completed = job.performCompute(
             pipeline: registrationPipelineState,
-            operation: "registration.directional", since: performanceStartedAt
+            operation: supportBatch == nil ? "registration.directional" : "registration.combined",
+            since: supportBatch?.startedAt ?? performanceStartedAt
         ) { gpu, encoder in
             gpu.setTexture(baseVolumeTexture, index: 0)
             gpu.setTexture(overlayVolumeTexture, index: 1)
             gpu.setUniforms(uniforms)
             gpu.setBuffer(histogramBuffer, index: 1)
             encoder.dispatchThreadgroups(threadgroupsPerGrid: threadgroups, threadsPerThreadgroup: threadsPerGroup)
+            if let supportBatch {
+                encodeRegistrationSupportBatch(supportBatch, gpu: gpu, encoder: encoder)
+            }
         }
         guard completed, job.isCancelled == false else { return .greatestFiniteMagnitude }
+        supportBatch?.completed = true
 
         let scoringStartedAt = MetalPerformanceTrace.begin()
         defer { MetalPerformanceTrace.end("registration.directional.cpu_score", since: scoringStartedAt) }
@@ -7772,27 +7822,13 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
             }
         }
 
-        let primaryMetrics = primaryMetricValues(
-            for: states,
-            level: level,
-            levelIndex: levelIndex,
-            totalLevels: totalLevels,
-            useBoneOnly: useBoneOnly,
-            samplingStride: samplingStride,
-            job: job
-        )
         let supportContext = registrationSupportMetricContext(
             for: level,
             levelIndex: levelIndex,
             totalLevels: totalLevels
         )
         let supportPairs = supportContext.pairs
-        guard supportPairs.isEmpty == false,
-              job.isCancelled == false else {
-            return applyingJobLimits(to: primaryMetrics)
-        }
-
-        let supportMetrics = registrationSupportMetricValues(
+        let supportBatch = prepareRegistrationSupportBatch(
             for: states,
             pairs: supportPairs,
             levelIndex: levelIndex,
@@ -7801,6 +7837,24 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
             samplingStride: samplingStride,
             job: job
         )
+        let primaryMetrics = primaryMetricValues(
+            for: states,
+            level: level,
+            levelIndex: levelIndex,
+            totalLevels: totalLevels,
+            useBoneOnly: useBoneOnly,
+            samplingStride: samplingStride,
+            job: job,
+            supportBatch: supportBatch
+        )
+        guard supportPairs.isEmpty == false,
+              job.isCancelled == false else {
+            return applyingJobLimits(to: primaryMetrics)
+        }
+
+        let supportMetrics = supportBatch.map { batch in
+            readRegistrationSupportBatch(batch, for: states, job: job)
+        } ?? supportPairs.map { _ in Array<Float?>(repeating: nil, count: states.count) }
         guard supportMetrics.count == supportPairs.count,
               supportMetrics.allSatisfy({ $0.count == primaryMetrics.count }) else {
             return applyingJobLimits(to: primaryMetrics)
@@ -7840,7 +7894,8 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         totalLevels: Int,
         useBoneOnly: Bool,
         samplingStride: SIMD3<Int>,
-        job: RegistrationJob
+        job: RegistrationJob,
+        supportBatch: PreparedRegistrationSupportBatch? = nil
     ) -> [Float] {
         guard states.isEmpty == false else { return [] }
         guard job.isCancelled == false else {
@@ -7862,7 +7917,8 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                     totalLevels: totalLevels,
                     useBoneOnly: useBoneOnly,
                     samplingStride: samplingStride,
-                    job: job
+                    job: job,
+                    supportBatch: supportBatch
                 )
             }
         }
@@ -7939,7 +7995,8 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         )
         let completed = job.performCompute(
             pipeline: registrationBatchPipelineState,
-            operation: "registration.batch", since: performanceStartedAt
+            operation: supportBatch == nil ? "registration.batch" : "registration.combined",
+            since: supportBatch?.startedAt ?? performanceStartedAt
         ) { gpu, encoder in
             gpu.setCandidateCount(candidateCount)
             // Forward and reverse passes write disjoint histogram ranges.
@@ -7963,10 +8020,14 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                 gpu.setBuffer(histogramBuffer, offset: histogramPassLength, index: 1)
                 encoder.dispatchThreadgroups(threadgroupsPerGrid: reverseThreadgroups, threadsPerThreadgroup: threadsPerGroup)
             }
+            if let supportBatch {
+                encodeRegistrationSupportBatch(supportBatch, gpu: gpu, encoder: encoder)
+            }
         }
         guard completed, job.isCancelled == false else {
             return Array(repeating: .greatestFiniteMagnitude, count: states.count)
         }
+        supportBatch?.completed = true
 
         let scoringStartedAt = MetalPerformanceTrace.begin()
         defer { MetalPerformanceTrace.end("registration.batch.cpu_score", since: scoringStartedAt) }
@@ -8056,10 +8117,38 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         samplingStride: SIMD3<Int>,
         job: RegistrationJob
     ) -> [[Float?]] {
+        guard let batch = prepareRegistrationSupportBatch(
+            for: states, pairs: pairs, levelIndex: levelIndex, totalLevels: totalLevels,
+            useBoneOnly: useBoneOnly, samplingStride: samplingStride, job: job
+        ) else {
+            return pairs.map { _ in Array(repeating: nil, count: states.count) }
+        }
+        let completed = job.performCompute(
+            pipeline: registrationBatchPipelineState,
+            operation: "registration.support", since: batch.startedAt
+        ) { gpu, encoder in
+            encodeRegistrationSupportBatch(batch, gpu: gpu, encoder: encoder)
+        }
+        guard completed, job.isCancelled == false else {
+            return pairs.map { _ in Array(repeating: nil, count: states.count) }
+        }
+        batch.completed = true
+        return readRegistrationSupportBatch(batch, for: states, job: job)
+    }
+
+    private func prepareRegistrationSupportBatch(
+        for states: [RigidTransformState],
+        pairs: [RegistrationSupportMetricPair],
+        levelIndex: Int,
+        totalLevels: Int,
+        useBoneOnly: Bool,
+        samplingStride: SIMD3<Int>,
+        job: RegistrationJob
+    ) -> PreparedRegistrationSupportBatch? {
         guard states.isEmpty == false,
               pairs.isEmpty == false,
               job.isCancelled == false else {
-            return pairs.map { _ in Array(repeating: nil, count: states.count) }
+            return nil
         }
 
         let performanceStartedAt = MetalPerformanceTrace.begin()
@@ -8109,8 +8198,9 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
                     samplingOptions: samplingOptions
                 )
             }
-            guard let uniformBuffer = job.uniformBuffer(uniforms, slot: pairIndex) else {
-                return pairs.map { _ in Array(repeating: nil, count: states.count) }
+            // Primary forward/reverse uniforms occupy slots 0 and 1 in the same submission.
+            guard let uniformBuffer = job.uniformBuffer(uniforms, slot: pairIndex + 2) else {
+                return nil
             }
             uniformBuffers.append(uniformBuffer)
             fixedSampleGridSizes.append(
@@ -8128,53 +8218,75 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
         }
 
         guard let histogramBuffer = job.workingBuffer(
-            for: .histogram,
+            for: .supportHistogram,
             length: histogramBufferLength
         ) else {
-            return pairs.map { _ in Array(repeating: nil, count: states.count) }
+            return nil
         }
         memset(histogramBuffer.contents(), 0, histogramBufferLength)
 
-        let candidateCount = UInt32(states.count)
-        let candidateTileCount = (states.count + registrationCandidateTileSize - 1)
+        return PreparedRegistrationSupportBatch(
+            pairs: pairs, candidateCount: states.count, options: options,
+            uniformBuffers: uniformBuffers, histogramBuffer: histogramBuffer,
+            fixedSampleGridSizes: fixedSampleGridSizes,
+            movingSampleGridSizes: movingSampleGridSizes, startedAt: performanceStartedAt
+        )
+    }
+
+    private func encodeRegistrationSupportBatch(
+        _ batch: PreparedRegistrationSupportBatch,
+        gpu: RegistrationGPUResources,
+        encoder: MTL4ComputeCommandEncoder
+    ) {
+        let histogramPassEntryCount = registrationHistogramBins * registrationHistogramBins * batch.candidateCount
+        let candidateCount = UInt32(batch.candidateCount)
+        let candidateTileCount = (batch.candidateCount + registrationCandidateTileSize - 1)
             / registrationCandidateTileSize
         let threadsPerGroup = MTLSize(width: 8, height: 8, depth: 4)
-        let completed = job.performCompute(
-            pipeline: registrationBatchPipelineState,
-            operation: "registration.support", since: performanceStartedAt
-        ) { gpu, encoder in
-            gpu.setCandidateCount(candidateCount)
-            // Each pair has separate uniforms and a nonoverlapping output range.
-            for (pairIndex, pair) in pairs.enumerated() {
-                let fixedGridSize = fixedSampleGridSizes[pairIndex]
-                let threadgroups = MTLSize(
-                    width: (fixedGridSize.x + threadsPerGroup.width - 1) / threadsPerGroup.width,
-                    height: (fixedGridSize.y + threadsPerGroup.height - 1) / threadsPerGroup.height,
-                    depth: ((fixedGridSize.z + threadsPerGroup.depth - 1) / threadsPerGroup.depth)
-                        * candidateTileCount
-                )
-                gpu.setTexture(pair.fixedLevel.texture, index: 0)
-                gpu.setTexture(pair.movingLevel.texture, index: 1)
-                gpu.setBuffer(uniformBuffers[pairIndex], index: 0)
-                gpu.setBuffer(
-                    histogramBuffer,
-                    offset: pairIndex * histogramPassEntryCount * MemoryLayout<UInt32>.stride,
-                    index: 1
-                )
-                encoder.dispatchThreadgroups(threadgroupsPerGrid: threadgroups, threadsPerThreadgroup: threadsPerGroup)
-            }
+        encoder.setComputePipelineState(registrationBatchPipelineState)
+        gpu.setCandidateCount(candidateCount)
+        // Primary and support dispatches only read shared textures and write disjoint buffers.
+        for (pairIndex, pair) in batch.pairs.enumerated() {
+            let fixedGridSize = batch.fixedSampleGridSizes[pairIndex]
+            let threadgroups = MTLSize(
+                width: (fixedGridSize.x + threadsPerGroup.width - 1) / threadsPerGroup.width,
+                height: (fixedGridSize.y + threadsPerGroup.height - 1) / threadsPerGroup.height,
+                depth: ((fixedGridSize.z + threadsPerGroup.depth - 1) / threadsPerGroup.depth)
+                    * candidateTileCount
+            )
+            gpu.setTexture(pair.fixedLevel.texture, index: 0)
+            gpu.setTexture(pair.movingLevel.texture, index: 1)
+            gpu.setBuffer(batch.uniformBuffers[pairIndex], index: 0)
+            gpu.setBuffer(
+                batch.histogramBuffer,
+                offset: pairIndex * histogramPassEntryCount * MemoryLayout<UInt32>.stride,
+                index: 1
+            )
+            encoder.dispatchThreadgroups(threadgroupsPerGrid: threadgroups, threadsPerThreadgroup: threadsPerGroup)
         }
-        guard completed, job.isCancelled == false else {
+    }
+
+    private func readRegistrationSupportBatch(
+        _ batch: PreparedRegistrationSupportBatch,
+        for states: [RigidTransformState],
+        job: RegistrationJob
+    ) -> [[Float?]] {
+        let pairs = batch.pairs
+        guard batch.completed, job.isCancelled == false else {
             return pairs.map { _ in Array(repeating: nil, count: states.count) }
         }
 
         let scoringStartedAt = MetalPerformanceTrace.begin()
         defer { MetalPerformanceTrace.end("registration.support.cpu_score", since: scoringStartedAt) }
-        let histogram = histogramBuffer.contents().bindMemory(
+        let histogramEntryCount = registrationHistogramBins * registrationHistogramBins
+        let histogramPassEntryCount = histogramEntryCount * states.count
+        let fixedSampleGridSizes = batch.fixedSampleGridSizes
+        let movingSampleGridSizes = batch.movingSampleGridSizes
+        let histogram = batch.histogramBuffer.contents().bindMemory(
             to: UInt32.self,
             capacity: histogramPassEntryCount * pairs.count
         )
-        let metricMode = Int(options.x.rounded())
+        let metricMode = Int(batch.options.x.rounded())
         let nmiScores = metricMode == 4 ? [] : job.histogramScorer.scores(
             histogram: UnsafePointer(histogram), count: states.count * pairs.count
         )

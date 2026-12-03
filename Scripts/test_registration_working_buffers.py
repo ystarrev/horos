@@ -45,14 +45,14 @@ class RegistrationWorkingBufferTests(unittest.TestCase):
         primary = method("private func primaryMetricValues(")
         self.assertIn("job.uniformBuffer(uniforms, slot: 0)", primary)
         self.assertIn("job.uniformBuffer(reverseUniforms, slot: 1)", primary)
-        support = method("private func registrationSupportMetricValues(")
+        support = method("private func prepareRegistrationSupportBatch(")
         self.assertIn("for (pairIndex, pair) in pairs.enumerated()", support)
-        self.assertIn("job.uniformBuffer(uniforms, slot: pairIndex)", support)
-        self.assertIn("gpu.setBuffer(uniformBuffers[pairIndex], index: 0)", support)
+        self.assertIn("job.uniformBuffer(uniforms, slot: pairIndex + 2)", support)
+        encode = method("private func encodeRegistrationSupportBatch(")
+        self.assertIn("gpu.setBuffer(batch.uniformBuffers[pairIndex], index: 0)", encode)
 
     def test_accumulators_are_cleared_for_each_pass_not_only_on_allocation(self):
-        for signature in ("private func directionalMetricValue(", "private func primaryMetricValues(",
-                          "private func registrationSupportMetricValues("):
+        for signature in ("private func directionalMetricValue(", "private func primaryMetricValues("):
             with self.subTest(method=signature):
                 body = method(signature)
                 self.assertIn("for: .histogram", body)
@@ -60,6 +60,11 @@ class RegistrationWorkingBufferTests(unittest.TestCase):
                 self.assertIn("memset(histogramBuffer.contents(), 0, histogramBufferLength)", body)
                 self.assertLess(body.index("memset("), body.index("job.performCompute("))
                 self.assertNotIn("histogramBuffer.length", body)
+        support = method("private func prepareRegistrationSupportBatch(")
+        self.assertIn("for: .supportHistogram", support)
+        self.assertIn("memset(histogramBuffer.contents(), 0, histogramBufferLength)", support)
+        self.assertLess(support.index("memset("), support.index("return PreparedRegistrationSupportBatch("))
+        self.assertNotRegex(support, r"makeBuffer\(|job.performCompute\(")
         # The overload with fixedLevel owns the actual block-matching dispatch.
         block = method("fixedLevel: VolumeLevel,\n        movingLevel: VolumeLevel,")
         self.assertIn("for: .blockMatches", block)
@@ -71,7 +76,7 @@ class RegistrationWorkingBufferTests(unittest.TestCase):
         signatures = (
             ("private func directionalMetricValue(", "let histogram ="),
             ("private func primaryMetricValues(", "let histogram ="),
-            ("private func registrationSupportMetricValues(", "let histogram ="),
+            ("private func registrationSupportMetricValues(", "return readRegistrationSupportBatch("),
             ("fixedLevel: VolumeLevel,\n        movingLevel: VolumeLevel,", "let results ="),
         )
         for signature, readback in signatures:
@@ -82,8 +87,14 @@ class RegistrationWorkingBufferTests(unittest.TestCase):
                 self.assertLess(body.index("guard completed, job.isCancelled == false"), body.index(readback))
                 self.assertNotRegex(body, r"concurrentPerform|addCompletedHandler|\.async\b")
         metrics = method("private func metricValues(")
+        self.assertLess(metrics.index("let supportBatch = prepareRegistrationSupportBatch("),
+                        metrics.index("let primaryMetrics = primaryMetricValues("))
         self.assertLess(metrics.index("let primaryMetrics = primaryMetricValues("),
-                        metrics.index("let supportMetrics = registrationSupportMetricValues("))
+                        metrics.index("readRegistrationSupportBatch("))
+        self.assertNotIn("registrationSupportMetricValues(", metrics)
+        read = method("private func readRegistrationSupportBatch(")
+        self.assertLess(read.index("guard batch.completed, job.isCancelled == false"),
+                        read.index("let histogram ="))
 
     def test_cancellation_does_not_release_inflight_memory(self):
         cancel = method("func cancel()", JOB)
@@ -107,8 +118,9 @@ class RegistrationWorkingBufferTests(unittest.TestCase):
         self.assertIn("histogramIndex: candidateIndex", primary)
         self.assertIn("histogramIndex: states.count + candidateIndex", primary)
         self.assertIn("histogram.advanced(by: histogramIndex * histogramEntryCount)", primary)
-        support = method("private func registrationSupportMetricValues(")
-        self.assertIn("offset: pairIndex * histogramPassEntryCount * MemoryLayout<UInt32>.stride", support)
+        encode = method("private func encodeRegistrationSupportBatch(")
+        self.assertIn("offset: pairIndex * histogramPassEntryCount * MemoryLayout<UInt32>.stride", encode)
+        support = method("private func readRegistrationSupportBatch(")
         self.assertIn("capacity: histogramPassEntryCount * pairs.count", support)
         self.assertIn("by: pairIndex * histogramPassEntryCount", support)
         self.assertIn("+ candidateIndex * histogramEntryCount", support)

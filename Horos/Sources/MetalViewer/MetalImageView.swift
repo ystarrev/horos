@@ -338,7 +338,8 @@ final class MetalImageView: MTKView {
     private var contourDraft: MetalStudyROIContourDraft?
     private var contourPreviewROI: MetalStudyROI?
     private var contourPreviewCache: StudyROIContourCache?
-    private let contourControls = MetalStudyROIContourControls(frame: .zero)
+    private static let contourPanelSize = CGSize(width: 320, height: 108)
+    private let contourControls = MetalStudyROIContourControls(frame: CGRect(origin: .zero, size: MetalImageView.contourPanelSize))
     private var contourROIGeneration = 0
     private var isBuildingContourROI = false
     private var isCommittingContourROI = false
@@ -1021,7 +1022,8 @@ final class MetalImageView: MTKView {
 
     override func layout() {
         super.layout()
-        contourControls.frame = CGRect(x: 12, y: 12, width: max(0, min(320, bounds.width - 24)), height: 108)
+        let panelSize = Self.contourPanelSize
+        contourControls.frame = CGRect(x: 12, y: 12, width: max(160, min(panelSize.width, bounds.width - 24)), height: panelSize.height)
         if let roiWindowBounds, roiWindowBounds != bounds { cancelROIWindowSelection() }
         mprPreviewOverlayView.needsDisplay = true
         mprPreviewOverlayView.window?.invalidateCursorRects(for: mprPreviewOverlayView)

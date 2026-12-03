@@ -84,18 +84,6 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
-        B4A120260001000000000001 /* MRIBrainVolume.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A120260002000000000001; };
-        B4A120260001000000000002 /* MRIBrainExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A120260002000000000002; };
-        B4A120260001000000000003 /* MRIBrainDICOMLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A120260002000000000003; };
-        B4A120260001000000000004 /* MetalBrainVolume.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A120260002000000000004; };
-        F4F202600001000000000001 /* FramePlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F202600002000000000001; };
-        F4F202600001000000000002 /* FrameElectrodeGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F202600002000000000002; };
-        F4F202600001000000000003 /* FrameViewerWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F202600002000000000003; };
-        F4F202600001000000000004 /* MetalViewerSceneSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F202600002000000000004; };
-        F4F202600001000000000005 /* FrameElectrodes in Resources */ = {isa = PBXBuildFile; fileRef = F4F202600002000000000005; };
-        F4F202600001000000000006 /* FramePlanSRStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F202600002000000000006; };
-        F4F202600001000000000007 /* LeksellFrameReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F202600002000000000007; };
-		A11C0DE10000000000000002 /* HorosToolMode.h in Headers */ = {isa = PBXBuildFile; fileRef = A11C0DE10000000000000001 /* HorosToolMode.h */; };
 		4307C62C1A2091900083877C /* url.h in Headers */ = {isa = PBXBuildFile; fileRef = 4307C62B1A2091900083877C /* url.h */; };
 		434B461D1A19F631008CF8CF /* OPJSupport.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434B461B1A19F631008CF8CF /* OPJSupport.cpp */; };
 		434B461E1A19F631008CF8CF /* OPJSupport.h in Headers */ = {isa = PBXBuildFile; fileRef = 434B461C1A19F631008CF8CF /* OPJSupport.h */; };
@@ -228,7 +216,6 @@
 		59F5F4EC11F485CC0047A90D /* BrowserController+Activity.h in Headers */ = {isa = PBXBuildFile; fileRef = 59F5F4EA11F485CC0047A90D /* BrowserController+Activity.h */; };
 		59F5F4ED11F485CC0047A90D /* BrowserController+Activity.mm in Sources */ = {isa = PBXBuildFile; fileRef = 59F5F4EB11F485CC0047A90D /* BrowserController+Activity.mm */; };
 		5F200F8024292385003EC23E /* dciodvfy in Resources */ = {isa = PBXBuildFile; fileRef = 844003990E8CF99500A00EBD /* dciodvfy */; };
-		A61F7200000000000000000B /* dciodvfy.LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = A61F7200000000000000000A /* dciodvfy.LICENSE.txt */; };
 		5FCC11EE2423CEB00039EE8F /* DICOMValidator in Resources */ = {isa = PBXBuildFile; fileRef = AB724FF60ADE6ECB00A212A0 /* DICOMValidator */; };
 		5FCC11EF2423D0220039EE8F /* dcmdump in Resources */ = {isa = PBXBuildFile; fileRef = ABBB639D0635874D00D9531F /* dcmdump */; };
 		5FCC11F22423D0220039EE8F /* dicom.dic in Resources */ = {isa = PBXBuildFile; fileRef = ABBB639E0635874D00D9531F /* dicom.dic */; };
@@ -311,6 +298,7 @@
 		71EB83D116DCB9AE00D48646 /* N2PopUpMenu.mm in Sources */ = {isa = PBXBuildFile; fileRef = 71EB83CF16DCB9AE00D48646 /* N2PopUpMenu.mm */; };
 		71EB83D416DD0F1800D48646 /* dicom3tools-libsrc-standard-strval-base.tpl in Resources */ = {isa = PBXBuildFile; fileRef = 71EB83D216DD0F1800D48646 /* dicom3tools-libsrc-standard-strval-base.tpl */; };
 		71EB83D516DD0F1800D48646 /* osirix-complementary.tpl in Resources */ = {isa = PBXBuildFile; fileRef = 71EB83D316DD0F1800D48646 /* osirix-complementary.tpl */; };
+		7A894518D95B40BD811DE473 /* Horos/Sources/HorosAlertPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8651938FF95C43CFAC9A5CD1 /* Horos/Sources/HorosAlertPresenter.swift */; };
 		7E0B3A5F0675273C00908593 /* DCMAttributeTag.h in Headers */ = {isa = PBXBuildFile; fileRef = 7E0B3A16067526A600908593 /* DCMAttributeTag.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		7E0B3A640675273D00908593 /* DCMAttributeTag.m in Sources */ = {isa = PBXBuildFile; fileRef = 7E0B3A17067526A600908593 /* DCMAttributeTag.m */; settings = {COMPILER_FLAGS = "-fPIC"; }; };
 		7E2BE3D10715DB9A0017898A /* route.tif in Resources */ = {isa = PBXBuildFile; fileRef = 7E2BE3D00715DB9A0017898A /* route.tif */; };
@@ -374,6 +362,10 @@
 		998B52E41AE0893D00D317CF /* Horos.icns in Resources */ = {isa = PBXBuildFile; fileRef = 998B52E31AE0893D00D317CF /* Horos.icns */; };
 		999B0B681BB7309200AF018A /* Osirix.icns in Resources */ = {isa = PBXBuildFile; fileRef = 9966A1AF1AE09FFE00F2D81A /* Osirix.icns */; };
 		A0344496143DE4AA003E1AFA /* DCMUSRegion.m in Sources */ = {isa = PBXBuildFile; fileRef = A085E104141E53210072BF0D /* DCMUSRegion.m */; };
+		A11C0DE10000000000000002 /* HorosToolMode.h in Headers */ = {isa = PBXBuildFile; fileRef = A11C0DE10000000000000001 /* HorosToolMode.h */; };
+		A61F71000000000000000001 /* nifti1_io_version.h in Headers */ = {isa = PBXBuildFile; fileRef = A61F71000000000000000003 /* nifti1_io_version.h */; };
+		A61F71000000000000000002 /* znzlib_version.h in Headers */ = {isa = PBXBuildFile; fileRef = A61F71000000000000000004 /* znzlib_version.h */; };
+		A61F7200000000000000000B /* dciodvfy.LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = A61F7200000000000000000A /* dciodvfy.LICENSE.txt */; };
 		A917CF1D0BF49314002F415E /* HUDLeftArrowButtonNeutral.tif in Resources */ = {isa = PBXBuildFile; fileRef = A917CF190BF49314002F415E /* HUDLeftArrowButtonNeutral.tif */; };
 		A917CF1E0BF49314002F415E /* HUDLeftArrowButtonPressed.tif in Resources */ = {isa = PBXBuildFile; fileRef = A917CF1A0BF49314002F415E /* HUDLeftArrowButtonPressed.tif */; };
 		A917CF1F0BF49314002F415E /* HUDRightArrowButtonNeutral.tif in Resources */ = {isa = PBXBuildFile; fileRef = A917CF1B0BF49314002F415E /* HUDRightArrowButtonNeutral.tif */; };
@@ -540,9 +532,6 @@
 		AB28B48C05B7998B00A9906C /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 29B97325FDCFA39411CA2CEA /* Foundation.framework */; };
 		AB28B8D005B79D1000A9906C /* MyOutlineView.h in Headers */ = {isa = PBXBuildFile; fileRef = AB0813D6057C698900A72813 /* MyOutlineView.h */; };
 		AB28B8D605B79D1500A9906C /* XMLController.m in Sources */ = {isa = PBXBuildFile; fileRef = AB4A6DF4056EC14E009E6C6E /* XMLController.m */; };
-		C0DE26090500000000000001 /* HorosDICOMMetadata.m in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26090500000000000002 /* HorosDICOMMetadata.m */; };
-		C0DE26091000000000000001 /* HorosDCMTKBridgeLoader.m in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26091000000000000002 /* HorosDCMTKBridgeLoader.m */; };
-		C0DE26090600000000000001 /* HorosJPEGCodecBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26090600000000000002 /* HorosJPEGCodecBridge.mm */; };
 		AB28B8E105B79D1E00A9906C /* XMLController.h in Headers */ = {isa = PBXBuildFile; fileRef = AB4A6DF3056EC14E009E6C6E /* XMLController.h */; };
 		AB28B8E205B79D1F00A9906C /* Wait.m in Sources */ = {isa = PBXBuildFile; fileRef = AB6F34FC0574081F00CDCA47 /* Wait.m */; };
 		AB28B8E305B79D1F00A9906C /* AppController.m in Sources */ = {isa = PBXBuildFile; fileRef = AB142DFD05600D76008461A0 /* AppController.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
@@ -571,7 +560,6 @@
 		AB695A1F063D8261002BDF78 /* Analyze.h in Headers */ = {isa = PBXBuildFile; fileRef = AB695A1D063D8261002BDF78 /* Analyze.h */; };
 		AB6FF59B0A47D08000C501F0 /* DefaultsOsiriX.h in Headers */ = {isa = PBXBuildFile; fileRef = AB6FF5950A47D08000C501F0 /* DefaultsOsiriX.h */; };
 		AB6FF59C0A47D08000C501F0 /* DefaultsOsiriX.m in Sources */ = {isa = PBXBuildFile; fileRef = AB6FF5960A47D08000C501F0 /* DefaultsOsiriX.m */; };
-		F4D1C0A10001000000000001 /* DICOMValidator.mm in Sources */ = {isa = PBXBuildFile; fileRef = F4D1C0A10002000000000001 /* DICOMValidator.mm */; };
 		AB73E13A06497EDA00545980 /* PreviewView.h in Headers */ = {isa = PBXBuildFile; fileRef = AB73E13606497EDA00545980 /* PreviewView.h */; };
 		AB73E13B06497EDA00545980 /* PreviewView.m in Sources */ = {isa = PBXBuildFile; fileRef = AB73E13706497EDA00545980 /* PreviewView.m */; };
 		AB73E14A0649839300545980 /* Studies.tif in Resources */ = {isa = PBXBuildFile; fileRef = AB73E1480649839300545980 /* Studies.tif */; };
@@ -588,8 +576,6 @@
 		AB87FA7C0C06BEB200CD2976 /* nifti1_io.h in Headers */ = {isa = PBXBuildFile; fileRef = AB87FA770C06BEB200CD2976 /* nifti1_io.h */; };
 		AB87FA7D0C06BEB200CD2976 /* znzlib.c in Sources */ = {isa = PBXBuildFile; fileRef = AB87FA780C06BEB200CD2976 /* znzlib.c */; settings = {COMPILER_FLAGS = "-Wno-unused-variable"; }; };
 		AB87FA7E0C06BEB200CD2976 /* znzlib.h in Headers */ = {isa = PBXBuildFile; fileRef = AB87FA790C06BEB200CD2976 /* znzlib.h */; };
-		A61F71000000000000000001 /* nifti1_io_version.h in Headers */ = {isa = PBXBuildFile; fileRef = A61F71000000000000000003 /* nifti1_io_version.h */; };
-		A61F71000000000000000002 /* znzlib_version.h in Headers */ = {isa = PBXBuildFile; fileRef = A61F71000000000000000004 /* znzlib_version.h */; };
 		AB91224E10DA7199006E0AAB /* BonjourPublisher.h in Headers */ = {isa = PBXBuildFile; fileRef = A99B7E5008858D31004328C0 /* BonjourPublisher.h */; };
 		AB9139B906839830006F3936 /* PIC.icns in Resources */ = {isa = PBXBuildFile; fileRef = AB9139B706839830006F3936 /* PIC.icns */; };
 		AB92A3A90642B32D0048DC15 /* SmallLogo.tif in Resources */ = {isa = PBXBuildFile; fileRef = AB92A3A70642B32D0048DC15 /* SmallLogo.tif */; };
@@ -646,6 +632,12 @@
 		ABE3336B063D624400C8E087 /* QueryFilter.h in Headers */ = {isa = PBXBuildFile; fileRef = ABE33369063D624400C8E087 /* QueryFilter.h */; };
 		ABE3336C063D624400C8E087 /* QueryFilter.m in Sources */ = {isa = PBXBuildFile; fileRef = ABE3336A063D624400C8E087 /* QueryFilter.m */; };
 		ABF09BBA0642FD220044FE6C /* Stereo.icns in Resources */ = {isa = PBXBuildFile; fileRef = ABF09BB80642FD220044FE6C /* Stereo.icns */; };
+		B3A8E0020000000000000001 /* Network.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B3A8E0020000000000000002 /* Network.framework */; };
+		B3A8E0030000000000000001 /* CoreImage.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B3A8E0030000000000000002 /* CoreImage.framework */; };
+		B4A120260001000000000001 /* Horos/Sources/ImageProcessing/MRIBrainVolume.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A120260002000000000001 /* Horos/Sources/ImageProcessing/MRIBrainVolume.swift */; };
+		B4A120260001000000000002 /* Horos/Sources/ImageProcessing/MRIBrainExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A120260002000000000002 /* Horos/Sources/ImageProcessing/MRIBrainExtractor.swift */; };
+		B4A120260001000000000003 /* Horos/Sources/ImageProcessing/MRIBrainDICOMLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A120260002000000000003 /* Horos/Sources/ImageProcessing/MRIBrainDICOMLoader.swift */; };
+		B4A120260001000000000004 /* Horos/Sources/MetalViewer/MetalBrainVolume.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A120260002000000000004 /* Horos/Sources/MetalViewer/MetalBrainVolume.swift */; };
 		B78DA71C0ACEDA9A005C2C04 /* Shutter.tif in Resources */ = {isa = PBXBuildFile; fileRef = B78DA71A0ACEDA9A005C2C04 /* Shutter.tif */; };
 		B7CDAD020AB30E7700068D70 /* page.tif in Resources */ = {isa = PBXBuildFile; fileRef = B7CDAD000AB30E7600068D70 /* page.tif */; };
 		B7CDAD030AB30E7700068D70 /* pdf.tif in Resources */ = {isa = PBXBuildFile; fileRef = B7CDAD010AB30E7600068D70 /* pdf.tif */; };
@@ -664,7 +656,7 @@
 		BF34857A0951270C00B05AD2 /* SendController.h in Headers */ = {isa = PBXBuildFile; fileRef = BF3485760951270C00B05AD2 /* SendController.h */; };
 		BF34857B0951270C00B05AD2 /* SendController.m in Sources */ = {isa = PBXBuildFile; fileRef = BF3485770951270C00B05AD2 /* SendController.m */; };
 		BF398B8B065B124700AD1F25 /* InArrow.tif in Resources */ = {isa = PBXBuildFile; fileRef = BF398B8A065B124700AD1F25 /* InArrow.tif */; };
-		BF3BB380067808D5004F6E91 /* DCMTransferSyntax.h in Headers */ = {isa = PBXBuildFile; fileRef = BF3BB37E067808D5004F6E91 /* DCMTransferSyntax.h */; settings = {ATTRIBUTES = (Public, ); }; };
+		BF3BB380067808D5004F6E91 /* Horos/Sources/DCMTransferSyntax.h in Headers */ = {isa = PBXBuildFile; fileRef = BF3BB37E067808D5004F6E91 /* Horos/Sources/DCMTransferSyntax.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		BF3BB381067808D5004F6E91 /* DCMTransferSyntax.mm in Sources */ = {isa = PBXBuildFile; fileRef = BF3BB37F067808D5004F6E91 /* DCMTransferSyntax.mm */; };
 		BF4108EA0B126C7800AAC648 /* DarkBox.h in Headers */ = {isa = PBXBuildFile; fileRef = BF4108E60B126C7800AAC648 /* DarkBox.h */; };
 		BF4108EB0B126C7800AAC648 /* DarkBox.m in Sources */ = {isa = PBXBuildFile; fileRef = BF4108E70B126C7800AAC648 /* DarkBox.m */; };
@@ -680,7 +672,7 @@
 		BF432BFD09E31CD800AC322E /* DCMTKRootQueryNode.mm in Sources */ = {isa = PBXBuildFile; fileRef = BF432BF709E31CD700AC322E /* DCMTKRootQueryNode.mm */; };
 		BF5C0187065320A800BAFCF7 /* ImageAndTextCell.h in Headers */ = {isa = PBXBuildFile; fileRef = BF5C0185065320A800BAFCF7 /* ImageAndTextCell.h */; };
 		BF5C0188065320A800BAFCF7 /* ImageAndTextCell.m in Sources */ = {isa = PBXBuildFile; fileRef = BF5C0186065320A800BAFCF7 /* ImageAndTextCell.m */; };
-		BF61E58E06A5BB9E001C0B29 /* DCMCalendarDate.h in Headers */ = {isa = PBXBuildFile; fileRef = BF61E58C06A5BB9E001C0B29 /* DCMCalendarDate.h */; settings = {ATTRIBUTES = (Public, ); }; };
+		BF61E58E06A5BB9E001C0B29 /* Horos/Sources/DCMCalendarDate.h in Headers */ = {isa = PBXBuildFile; fileRef = BF61E58C06A5BB9E001C0B29 /* Horos/Sources/DCMCalendarDate.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		BF61E58F06A5BB9E001C0B29 /* DCMCalendarDate.mm in Sources */ = {isa = PBXBuildFile; fileRef = BF61E58D06A5BB9E001C0B29 /* DCMCalendarDate.mm */; };
 		BF76A59906ACC6FD00FABE42 /* ButtonAndTextField.h in Headers */ = {isa = PBXBuildFile; fileRef = BF76A59706ACC6FD00FABE42 /* ButtonAndTextField.h */; };
 		BF76A59A06ACC6FD00FABE42 /* ButtonAndTextField.m in Sources */ = {isa = PBXBuildFile; fileRef = BF76A59806ACC6FD00FABE42 /* ButtonAndTextField.m */; };
@@ -704,12 +696,24 @@
 		BFD4BFFD06F2A96900EC9A90 /* RotateCursor.tif in Resources */ = {isa = PBXBuildFile; fileRef = BFD4BFF106F2A96900EC9A90 /* RotateCursor.tif */; };
 		BFD4BFFE06F2A96900EC9A90 /* StackCursor.tif in Resources */ = {isa = PBXBuildFile; fileRef = BFD4BFF206F2A96900EC9A90 /* StackCursor.tif */; };
 		BFD4BFFF06F2A96900EC9A90 /* ZoomCursor.tif in Resources */ = {isa = PBXBuildFile; fileRef = BFD4BFF306F2A96900EC9A90 /* ZoomCursor.tif */; };
-		BFEB763D0677FDA700F242F3 /* DCMTagDictionary.h in Headers */ = {isa = PBXBuildFile; fileRef = BFEB76370677FDA700F242F3 /* DCMTagDictionary.h */; settings = {ATTRIBUTES = (Public, ); }; };
+		BFEB763D0677FDA700F242F3 /* Horos/Sources/DCMTagDictionary.h in Headers */ = {isa = PBXBuildFile; fileRef = BFEB76370677FDA700F242F3 /* Horos/Sources/DCMTagDictionary.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		BFEB763E0677FDA700F242F3 /* DCMTagDictionary.mm in Sources */ = {isa = PBXBuildFile; fileRef = BFEB76380677FDA700F242F3 /* DCMTagDictionary.mm */; };
-		BFEB763F0677FDA700F242F3 /* DCMTagForNameDictionary.h in Headers */ = {isa = PBXBuildFile; fileRef = BFEB76390677FDA700F242F3 /* DCMTagForNameDictionary.h */; settings = {ATTRIBUTES = (Public, ); }; };
+		BFEB763F0677FDA700F242F3 /* Horos/Sources/DCMTagForNameDictionary.h in Headers */ = {isa = PBXBuildFile; fileRef = BFEB76390677FDA700F242F3 /* Horos/Sources/DCMTagForNameDictionary.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		BFEB76400677FDA700F242F3 /* DCMTagForNameDictionary.m in Sources */ = {isa = PBXBuildFile; fileRef = BFEB763A0677FDA700F242F3 /* DCMTagForNameDictionary.m */; };
 		BFF5D24009F93B3F0077E16B /* LogManager.h in Headers */ = {isa = PBXBuildFile; fileRef = BFF5D23E09F93B3F0077E16B /* LogManager.h */; };
 		BFF5D24109F93B3F0077E16B /* LogManager.mm in Sources */ = {isa = PBXBuildFile; fileRef = BFF5D23F09F93B3F0077E16B /* LogManager.mm */; };
+		C0DE26090500000000000001 /* HorosDICOMMetadata.m in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26090500000000000002 /* HorosDICOMMetadata.m */; };
+		C0DE26090600000000000001 /* HorosJPEGCodecBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26090600000000000002 /* HorosJPEGCodecBridge.mm */; };
+		C0DE26091000000000000001 /* HorosDCMTKBridgeLoader.m in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26091000000000000002 /* HorosDCMTKBridgeLoader.m */; };
+		C0DE26091000000000000011 /* Horos/Sources/MetalViewer/MetalPipelineCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26091000000000000012 /* Horos/Sources/MetalViewer/MetalPipelineCache.swift */; };
+		C0DE26091000000000000021 /* Horos/Sources/MetalViewer/MetalViewerCachePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26091000000000000022 /* Horos/Sources/MetalViewer/MetalViewerCachePolicy.swift */; };
+		C0DE26091200000000000001 /* Horos/Sources/HorosBonjourBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26091200000000000002 /* Horos/Sources/HorosBonjourBrowser.swift */; };
+		C0DE26091200000000000003 /* Horos/Sources/HorosBonjourAdvertisement.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26091200000000000004 /* Horos/Sources/HorosBonjourAdvertisement.swift */; };
+		C0DE26091200000000000005 /* Horos/Sources/HorosBonjourService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26091200000000000006 /* Horos/Sources/HorosBonjourService.swift */; };
+		C0DE26091200000000000007 /* Horos/Sources/HorosDatabaseTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26091200000000000008 /* Horos/Sources/HorosDatabaseTransport.swift */; };
+		C0DE26091200000000000009 /* Horos/Sources/MetalViewer/MetalPerformanceTrace.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE2609120000000000000A /* Horos/Sources/MetalViewer/MetalPerformanceTrace.swift */; };
+		C0DE26091600000000000001 /* Horos/Sources/HorosDatabaseServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26091600000000000002 /* Horos/Sources/HorosDatabaseServer.swift */; };
+		C7C376B281784C8A9C2DAEA8 /* GeneralSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9216B1B86854BA881AB5AF7 /* GeneralSettingsPane.swift */; };
 		CE03A3CC0EA2AE0300951EF4 /* iPhone.tif in Resources */ = {isa = PBXBuildFile; fileRef = CE03A3CB0EA2AE0300951EF4 /* iPhone.tif */; };
 		CE06475210F12DA500551AD9 /* PlayTemplate.png in Resources */ = {isa = PBXBuildFile; fileRef = CE06475110F12DA500551AD9 /* PlayTemplate.png */; };
 		CE0CB171084A623C00C6385F /* DCMPix.m in Sources */ = {isa = PBXBuildFile; fileRef = CE0CB16F084A623C00C6385F /* DCMPix.m */; };
@@ -717,7 +721,7 @@
 		CE114AC417F9568600CB4ED7 /* RTStructIcon.jpg in Resources */ = {isa = PBXBuildFile; fileRef = CE114AC317F9568600CB4ED7 /* RTStructIcon.jpg */; };
 		CE1335EA06B02DC000B7FC03 /* iChat.icns in Resources */ = {isa = PBXBuildFile; fileRef = CE1335E806B02DC000B7FC03 /* iChat.icns */; };
 		CE1366B50B41D0F200944876 /* mpeg2.tif in Resources */ = {isa = PBXBuildFile; fileRef = CE1366B40B41D0F200944876 /* mpeg2.tif */; };
-		CE1C4EF30FDA6F5300185561 /* DCMTagDictionaryCompatibility.json in Resources */ = {isa = PBXBuildFile; fileRef = BFEB763C0677FDA700F242F3 /* DCMTagDictionaryCompatibility.json */; };
+		CE1C4EF30FDA6F5300185561 /* Horos/Resources/DCMTagDictionaryCompatibility.json in Resources */ = {isa = PBXBuildFile; fileRef = BFEB763C0677FDA700F242F3 /* Horos/Resources/DCMTagDictionaryCompatibility.json */; };
 		CE1E7F5D07E2DD0D00A85908 /* DatabaseWindow.icns in Resources */ = {isa = PBXBuildFile; fileRef = CE1E7F5A07E2DD0D00A85908 /* DatabaseWindow.icns */; };
 		CE1F6C4C07D715EB00165CBE /* Reset.pdf in Resources */ = {isa = PBXBuildFile; fileRef = CE1F6C4907D715EB00165CBE /* Reset.pdf */; };
 		CE279EF006AEFB87008315C8 /* Mail.icns in Resources */ = {isa = PBXBuildFile; fileRef = CE279EEE06AEFB87008315C8 /* Mail.icns */; };
@@ -766,7 +770,7 @@
 		CE79D9890FD84C350043DD73 /* DCMAbstractSyntaxUID.mm in Sources */ = {isa = PBXBuildFile; fileRef = CE79D9870FD84C350043DD73 /* DCMAbstractSyntaxUID.mm */; };
 		CE897DD50C21D951005C669E /* texture.tif in Resources */ = {isa = PBXBuildFile; fileRef = CE897DD30C21D951005C669E /* texture.tif */; };
 		CE8CDAF212B3C88D00268E4F /* DatabaseIcon.tif in Resources */ = {isa = PBXBuildFile; fileRef = CE8CDAF112B3C88D00268E4F /* DatabaseIcon.tif */; };
-		CE8D05CE0FD851F400165DDE /* DCMAbstractSyntaxUID.h in Headers */ = {isa = PBXBuildFile; fileRef = CE79D9860FD84C350043DD73 /* DCMAbstractSyntaxUID.h */; settings = {ATTRIBUTES = (Public, ); }; };
+		CE8D05CE0FD851F400165DDE /* Horos/Sources/DCMAbstractSyntaxUID.h in Headers */ = {isa = PBXBuildFile; fileRef = CE79D9860FD84C350043DD73 /* Horos/Sources/DCMAbstractSyntaxUID.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		CE90D8C4095F5B48004FC7E2 /* FlipData.tif in Resources */ = {isa = PBXBuildFile; fileRef = CE90D8C3095F5B48004FC7E2 /* FlipData.tif */; };
 		CE91370618B51E9C00BDF7F8 /* ExportROIAndKeyImages.tif in Resources */ = {isa = PBXBuildFile; fileRef = CE91370518B51E9C00BDF7F8 /* ExportROIAndKeyImages.tif */; };
 		CE94FC021053FFD3006D92E4 /* CurveFitter.h in Headers */ = {isa = PBXBuildFile; fileRef = CE94FC001053FFD3006D92E4 /* CurveFitter.h */; };
@@ -818,8 +822,6 @@
 		CEB98BE9133508180083F3FD /* OSIHangingPreferencePanePref.xib in Resources */ = {isa = PBXBuildFile; fileRef = CEB98BDB133508180083F3FD /* OSIHangingPreferencePanePref.xib */; };
 		CEB98BEE133508180083F3FD /* OSIHangingPreferencePanePref.h in Headers */ = {isa = PBXBuildFile; fileRef = CEB98BE1133508180083F3FD /* OSIHangingPreferencePanePref.h */; };
 		CEB98BEF133508180083F3FD /* OSIHangingPreferencePanePref.m in Sources */ = {isa = PBXBuildFile; fileRef = CEB98BE2133508180083F3FD /* OSIHangingPreferencePanePref.m */; };
-		7A894518D95B40BD811DE473 /* Horos/Sources/HorosAlertPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8651938FF95C43CFAC9A5CD1 /* Horos/Sources/HorosAlertPresenter.swift */; };
-		C7C376B281784C8A9C2DAEA8 /* GeneralSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9216B1B86854BA881AB5AF7 /* GeneralSettingsPane.swift */; };
 		CEB98C0F133508350083F3FD /* OSIDatabasePreferencePanePref.xib in Resources */ = {isa = PBXBuildFile; fileRef = CEB98C0B133508350083F3FD /* OSIDatabasePreferencePanePref.xib */; };
 		CEB98C10133508350083F3FD /* OSIDatabasePreferencePanePref.h in Headers */ = {isa = PBXBuildFile; fileRef = CEB98C0D133508350083F3FD /* OSIDatabasePreferencePanePref.h */; };
 		CEB98C11133508350083F3FD /* OSIDatabasePreferencePanePref.m in Sources */ = {isa = PBXBuildFile; fileRef = CEB98C0E133508350083F3FD /* OSIDatabasePreferencePanePref.m */; };
@@ -869,32 +871,15 @@
 		F4A100000001000000000002 /* Horos/Sources/MetalViewer/MetalViewerWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A100000002000000000002 /* Horos/Sources/MetalViewer/MetalViewerWindowController.swift */; };
 		F4A100000001000000000003 /* Horos/Sources/MetalViewer/MetalImageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A100000002000000000003 /* Horos/Sources/MetalViewer/MetalImageView.swift */; };
 		F4A100000001000000000004 /* Horos/Sources/MetalViewer/MetalViewerRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A100000002000000000004 /* Horos/Sources/MetalViewer/MetalViewerRenderer.swift */; };
-		C0DE26091000000000000011 /* MetalPipelineCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26091000000000000012 /* MetalPipelineCache.swift */; };
-		C0DE26091200000000000009 /* MetalPerformanceTrace.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE2609120000000000000A /* MetalPerformanceTrace.swift */; };
-		C0DE26091200000000000001 /* HorosBonjourBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26091200000000000002 /* HorosBonjourBrowser.swift */; };
-		C0DE26091200000000000003 /* HorosBonjourAdvertisement.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26091200000000000004 /* HorosBonjourAdvertisement.swift */; };
-		C0DE26091200000000000005 /* HorosBonjourService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26091200000000000006 /* HorosBonjourService.swift */; };
-		C0DE26091200000000000007 /* HorosDatabaseTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26091200000000000008 /* HorosDatabaseTransport.swift */; };
-		C0DE26091600000000000001 /* HorosDatabaseServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26091600000000000002 /* HorosDatabaseServer.swift */; };
-		C0DE26091000000000000021 /* MetalViewerCachePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE26091000000000000022 /* MetalViewerCachePolicy.swift */; };
 		F4A100000001000000000005 /* Horos/Sources/MetalViewer/MetalShaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = F4A100000002000000000005 /* Horos/Sources/MetalViewer/MetalShaders.metal */; };
 		F4A100000001000000000006 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F4A100000002000000000006 /* Metal.framework */; };
 		F4A100000001000000000007 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F4A100000002000000000007 /* MetalKit.framework */; };
 		F4A100000001000000000008 /* Horos/Sources/MetalViewer/MetalViewerModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A100000002000000000008 /* Horos/Sources/MetalViewer/MetalViewerModels.swift */; };
-		F4D1C0DE0001000000000001 /* Horos/Sources/MetalViewer/SwiftDICOMReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4D1C0DE0002000000000001 /* Horos/Sources/MetalViewer/SwiftDICOMReader.swift */; };
-		F4D1C0DE0011000000000001 /* DICOMImportMetadataParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4D1C0DE0012000000000001 /* DICOMImportMetadataParser.swift */; };
-		F4D1C0DE0011000000000002 /* SwiftDICOMImportMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4D1C0DE0012000000000002 /* SwiftDICOMImportMetadata.swift */; };
 		F4A100000001000000000009 /* Horos/Sources/MetalViewer/MetalViewerPaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A100000002000000000009 /* Horos/Sources/MetalViewer/MetalViewerPaneView.swift */; };
 		F4A10000000100000000000A /* Horos/Sources/MetalViewer/MetalViewerToolbarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A10000000200000000000A /* Horos/Sources/MetalViewer/MetalViewerToolbarView.swift */; };
-		F4B200000001000000000001 /* Horos/Sources/MetalViewer/MetalStudyROI.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200000002000000000001 /* Horos/Sources/MetalViewer/MetalStudyROI.swift */; };
-		F4B200000001000000000010 /* MetalSegmentationApprovalStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200000002000000000010 /* MetalSegmentationApprovalStore.swift */; };
-		F4B200000001000000000011 /* MetalStudyROIContourSeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200000002000000000011 /* MetalStudyROIContourSeed.swift */; };
-		F4B200000001000000000012 /* MetalStudyROIContourControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200000002000000000012 /* MetalStudyROIContourControls.swift */; };
-		F4B200000001000000000002 /* Horos/Sources/MetalViewer/MetalStudyROISegBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = F4B200000002000000000002 /* Horos/Sources/MetalViewer/MetalStudyROISegBridge.mm */; };
 		F4A10000000100000000000B /* Horos/Sources/MetalViewer/MetalViewerScoutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A10000000200000000000B /* Horos/Sources/MetalViewer/MetalViewerScoutView.swift */; };
 		F4A10000000100000000000C /* Horos/Sources/MetalViewer/Metal3DViewerLauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A10000000200000000000C /* Horos/Sources/MetalViewer/Metal3DViewerLauncher.swift */; };
 		F4A10000000100000000000D /* Horos/Sources/MetalViewer/Metal3DViewerWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A10000000200000000000D /* Horos/Sources/MetalViewer/Metal3DViewerWindowController.swift */; };
-		F4FACE0F0001000000000001 /* FaceOffSurfaceLandmarks.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4FACE0F0002000000000001 /* FaceOffSurfaceLandmarks.swift */; };
 		F4A10000000100000000000E /* Horos/Sources/MetalViewer/Metal3DViewerToolbarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A10000000200000000000E /* Horos/Sources/MetalViewer/Metal3DViewerToolbarController.swift */; };
 		F4A10000000100000000000F /* Horos/Sources/MetalViewer/Metal3DVolumeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A10000000200000000000F /* Horos/Sources/MetalViewer/Metal3DVolumeView.swift */; };
 		F4A100000001000000000010 /* Horos/Sources/MetalViewer/Metal3DVolumeRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A100000002000000000010 /* Horos/Sources/MetalViewer/Metal3DVolumeRenderer.swift */; };
@@ -903,32 +888,47 @@
 		F4A100000001000000000013 /* Horos/Sources/MetalViewer/Metal3DHistogramPanelController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A100000002000000000013 /* Horos/Sources/MetalViewer/Metal3DHistogramPanelController.swift */; };
 		F4A100000001000000000014 /* Horos/Sources/MetalViewer/MetalPreviewImageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A100000002000000000014 /* Horos/Sources/MetalViewer/MetalPreviewImageView.swift */; };
 		F4A100000001000000000015 /* Horos/Sources/HorosSettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A100000002000000000015 /* Horos/Sources/HorosSettingsWindowController.swift */; };
-		F4A100000001000000000020 /* Horos/Sources/HorosDatabaseNetworkSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A100000002000000000020 /* Horos/Sources/HorosDatabaseNetworkSettings.swift */; };
-		F4AC70010001000000000001 /* HorosActivityTaskCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AC70010002000000000001 /* HorosActivityTaskCoordinator.swift */; };
-		F4D1EC700001000000000001 /* HorosDirectTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4D1EC700002000000000001 /* HorosDirectTransfer.swift */; };
-		F4D1C0A10001000000000002 /* StructuredReportSupport.m in Sources */ = {isa = PBXBuildFile; fileRef = F4D1C0A10002000000000002 /* StructuredReportSupport.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
 		F4A100000001000000000016 /* Horos/Sources/MetalViewer/Metal3DSurfaceExtractor.mm in Sources */ = {isa = PBXBuildFile; fileRef = F4A100000002000000000016 /* Horos/Sources/MetalViewer/Metal3DSurfaceExtractor.mm */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
 		F4A100000001000000000018 /* Horos/Sources/MetalViewer/MetalTumourSeedSRBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = F4A100000002000000000018 /* Horos/Sources/MetalViewer/MetalTumourSeedSRBridge.mm */; };
-		F4B300000001000000000001 /* Horos/Sources/MetalViewer/MetalLegacyROISRBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = F4B300000002000000000001 /* Horos/Sources/MetalViewer/MetalLegacyROISRBridge.mm */; };
+		F4A100000001000000000020 /* Horos/Sources/HorosDatabaseNetworkSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A100000002000000000020 /* Horos/Sources/HorosDatabaseNetworkSettings.swift */; };
 		F4A100100001000000000001 /* libHorosModernDCMTKBridge.dylib in Resources */ = {isa = PBXBuildFile; fileRef = F4A100100001000000000002 /* libHorosModernDCMTKBridge.dylib */; };
 		F4A200000001000000000001 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F4A200000002000000000001 /* UniformTypeIdentifiers.framework */; };
+		F4AC70010001000000000001 /* HorosActivityTaskCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AC70010002000000000001 /* HorosActivityTaskCoordinator.swift */; };
+		F4B200000001000000000001 /* Horos/Sources/MetalViewer/MetalStudyROI.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200000002000000000001 /* Horos/Sources/MetalViewer/MetalStudyROI.swift */; };
+		F4B200000001000000000002 /* Horos/Sources/MetalViewer/MetalStudyROISegBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = F4B200000002000000000002 /* Horos/Sources/MetalViewer/MetalStudyROISegBridge.mm */; };
+		F4B200000001000000000010 /* Horos/Sources/MetalViewer/MetalSegmentationApprovalStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200000002000000000010 /* Horos/Sources/MetalViewer/MetalSegmentationApprovalStore.swift */; };
+		F4B200000001000000000011 /* Horos/Sources/MetalViewer/MetalStudyROIContourSeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200000002000000000011 /* Horos/Sources/MetalViewer/MetalStudyROIContourSeed.swift */; };
+		F4B200000001000000000012 /* Horos/Sources/MetalViewer/MetalStudyROIContourControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200000002000000000012 /* Horos/Sources/MetalViewer/MetalStudyROIContourControls.swift */; };
+		F4B300000001000000000001 /* Horos/Sources/MetalViewer/MetalLegacyROISRBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = F4B300000002000000000001 /* Horos/Sources/MetalViewer/MetalLegacyROISRBridge.mm */; };
+		F4B700000001000000000001 /* Horos/Sources/MetalViewer/HorosPhoneVolumeExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B700000002000000000001 /* Horos/Sources/MetalViewer/HorosPhoneVolumeExporter.swift */; };
 		F4CDA0010000000000000001 /* HorosDataModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CDA0020000000000000001 /* HorosDataModels.swift */; };
 		F4CDA0010000000000000002 /* HorosDataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CDA0020000000000000002 /* HorosDataStore.swift */; };
 		F4CDA0010000000000000003 /* SmartAlbumEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CDA0020000000000000003 /* SmartAlbumEditor.swift */; };
+		F4CF00000000000000000001 /* CFNetwork.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F4CF00000000000000000002 /* CFNetwork.framework */; };
+		F4CF00000000000000000003 /* CoreFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F4CF00000000000000000004 /* CoreFoundation.framework */; };
+		F4CTXCL0000000000000001 /* ContextCleaner.mm in Sources */ = {isa = PBXBuildFile; fileRef = F4CTXCL0000000000000002 /* ContextCleaner.mm */; };
+		F4D1C0A10001000000000001 /* DICOMValidator.mm in Sources */ = {isa = PBXBuildFile; fileRef = F4D1C0A10002000000000001 /* DICOMValidator.mm */; };
+		F4D1C0A10001000000000002 /* StructuredReportSupport.m in Sources */ = {isa = PBXBuildFile; fileRef = F4D1C0A10002000000000002 /* StructuredReportSupport.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
+		F4D1C0DE0001000000000001 /* Horos/Sources/MetalViewer/SwiftDICOMReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4D1C0DE0002000000000001 /* Horos/Sources/MetalViewer/SwiftDICOMReader.swift */; };
+		F4D1C0DE0011000000000001 /* Horos/Sources/DICOMImportMetadataParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4D1C0DE0012000000000001 /* Horos/Sources/DICOMImportMetadataParser.swift */; };
+		F4D1C0DE0011000000000002 /* Horos/Sources/SwiftDICOMImportMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4D1C0DE0012000000000002 /* Horos/Sources/SwiftDICOMImportMetadata.swift */; };
+		F4D1EC700001000000000001 /* HorosDirectTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4D1EC700002000000000001 /* HorosDirectTransfer.swift */; };
+		F4DC37010001000000000001 /* HorosQueryRetrieveServer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F4DC37010001000000000002 /* HorosQueryRetrieveServer.cpp */; };
+		F4DEC000000100000000001 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 29B97325FDCFA39411CA2CEA /* Foundation.framework */; };
 		F4E700010000000000000001 /* SurgicalProcedureImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4E700020000000000000001 /* SurgicalProcedureImporter.swift */; };
 		F4E700010000000000000002 /* SurgicalProcedureTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4E700020000000000000002 /* SurgicalProcedureTimeline.swift */; };
 		F4E709230001000000000001 /* ClinicAlbumMatching.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4E709230002000000000001 /* ClinicAlbumMatching.swift */; };
 		F4E709230001000000000002 /* ClinicAlbumImportController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4E709230002000000000002 /* ClinicAlbumImportController.swift */; };
 		F4E709230001000000000003 /* ClinicAlbumOCR.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4E709230002000000000003 /* ClinicAlbumOCR.swift */; };
-		F4CF00000000000000000001 /* CFNetwork.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F4CF00000000000000000002 /* CFNetwork.framework */; };
-		B3A8E0020000000000000001 /* Network.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B3A8E0020000000000000002 /* Network.framework */; };
-		B3A8E0030000000000000001 /* CoreImage.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B3A8E0030000000000000002 /* CoreImage.framework */; };
-		F4CF00000000000000000003 /* CoreFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F4CF00000000000000000004 /* CoreFoundation.framework */; };
-		F4CTXCL0000000000000001 /* ContextCleaner.mm in Sources */ = {isa = PBXBuildFile; fileRef = F4CTXCL0000000000000002 /* ContextCleaner.mm */; };
-		F4DEC000000100000000001 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 29B97325FDCFA39411CA2CEA /* Foundation.framework */; };
+		F4F202600001000000000001 /* Horos/Sources/FrameViewer/FramePlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F202600002000000000001 /* Horos/Sources/FrameViewer/FramePlan.swift */; };
+		F4F202600001000000000002 /* Horos/Sources/FrameViewer/FrameElectrodeGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F202600002000000000002 /* Horos/Sources/FrameViewer/FrameElectrodeGeometry.swift */; };
+		F4F202600001000000000003 /* Horos/Sources/FrameViewer/FrameViewerWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F202600002000000000003 /* Horos/Sources/FrameViewer/FrameViewerWindowController.swift */; };
+		F4F202600001000000000004 /* Horos/Sources/MetalViewer/MetalViewerSceneSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F202600002000000000004 /* Horos/Sources/MetalViewer/MetalViewerSceneSurface.swift */; };
+		F4F202600001000000000005 /* Horos/Resources/FrameElectrodes in Resources */ = {isa = PBXBuildFile; fileRef = F4F202600002000000000005 /* Horos/Resources/FrameElectrodes */; };
+		F4F202600001000000000006 /* Horos/Sources/FrameViewer/FramePlanSRStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F202600002000000000006 /* Horos/Sources/FrameViewer/FramePlanSRStore.swift */; };
+		F4F202600001000000000007 /* Horos/Sources/FrameViewer/LeksellFrameReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F202600002000000000007 /* Horos/Sources/FrameViewer/LeksellFrameReader.swift */; };
+		F4FACE0F0001000000000001 /* Horos/Sources/MetalViewer/FaceOffSurfaceLandmarks.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4FACE0F0002000000000001 /* Horos/Sources/MetalViewer/FaceOffSurfaceLandmarks.swift */; };
 		F4QRDBQ000000000000003 /* dcmqrdbq.mm in Sources */ = {isa = PBXBuildFile; fileRef = F4QRDBQ000000000000002 /* dcmqrdbq.mm */; };
-		F4DC37010001000000000001 /* HorosQueryRetrieveServer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F4DC37010001000000000002 /* HorosQueryRetrieveServer.cpp */; };
-		F4B700000001000000000001 /* Horos/Sources/MetalViewer/HorosPhoneVolumeExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B700000002000000000001 /* Horos/Sources/MetalViewer/HorosPhoneVolumeExporter.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -961,13 +961,6 @@
 			remoteInfo = Submodules;
 		};
 		71A523042021B6D50065793A /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 29B97313FDCFA39411CA2CEA /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = 71A522F72021AB220065793A;
-			remoteInfo = GDCM;
-		};
-		71A5230A2021C8A80065793A /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 29B97313FDCFA39411CA2CEA /* Project object */;
 			proxyType = 1;
@@ -1044,18 +1037,6 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-        B4A120260002000000000001 /* MRIBrainVolume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/ImageProcessing/MRIBrainVolume.swift; sourceTree = SOURCE_ROOT; };
-        B4A120260002000000000002 /* MRIBrainExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/ImageProcessing/MRIBrainExtractor.swift; sourceTree = SOURCE_ROOT; };
-        B4A120260002000000000003 /* MRIBrainDICOMLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/ImageProcessing/MRIBrainDICOMLoader.swift; sourceTree = SOURCE_ROOT; };
-        B4A120260002000000000004 /* MetalBrainVolume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalBrainVolume.swift; sourceTree = SOURCE_ROOT; };
-        F4F202600002000000000001 /* FramePlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/FrameViewer/FramePlan.swift; sourceTree = SOURCE_ROOT; };
-        F4F202600002000000000002 /* FrameElectrodeGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/FrameViewer/FrameElectrodeGeometry.swift; sourceTree = SOURCE_ROOT; };
-        F4F202600002000000000003 /* FrameViewerWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/FrameViewer/FrameViewerWindowController.swift; sourceTree = SOURCE_ROOT; };
-        F4F202600002000000000004 /* MetalViewerSceneSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalViewerSceneSurface.swift; sourceTree = SOURCE_ROOT; };
-        F4F202600002000000000005 /* FrameElectrodes */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Horos/Resources/FrameElectrodes; sourceTree = SOURCE_ROOT; };
-        F4F202600002000000000006 /* FramePlanSRStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/FrameViewer/FramePlanSRStore.swift; sourceTree = SOURCE_ROOT; };
-        F4F202600002000000000007 /* LeksellFrameReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/FrameViewer/LeksellFrameReader.swift; sourceTree = SOURCE_ROOT; };
-		A11C0DE10000000000000001 /* HorosToolMode.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = HorosToolMode.h; sourceTree = "<group>"; };
 		1058C7A1FEA54F0111CA2CBB /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = /System/Library/Frameworks/Cocoa.framework; sourceTree = "<absolute>"; };
 		29B97316FDCFA39411CA2CEA /* main.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; name = main.m; path = Horos/Sources/main.m; sourceTree = SOURCE_ROOT; };
 		29B97324FDCFA39411CA2CEA /* AppKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppKit.framework; path = /System/Library/Frameworks/AppKit.framework; sourceTree = "<absolute>"; };
@@ -1303,11 +1284,7 @@
 		841524C4113D6BDB008250E6 /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = /System/Library/Frameworks/QuartzCore.framework; sourceTree = "<absolute>"; };
 		841722AE10D90595001A833F /* DDKeychain.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = DDKeychain.h; path = Horos/Sources/DDKeychain.h; sourceTree = SOURCE_ROOT; };
 		841722AF10D90595001A833F /* DDKeychain.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = DDKeychain.m; path = Horos/Sources/DDKeychain.m; sourceTree = SOURCE_ROOT; };
-		C0C0A0000000000000000001 /* DDKeychain.LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = DDKeychain.LICENSE.txt; path = Horos/Sources/DDKeychain.LICENSE.txt; sourceTree = SOURCE_ROOT; };
 		844003990E8CF99500A00EBD /* dciodvfy */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; name = dciodvfy; path = ../../Binaries/dciodvfy; sourceTree = "<group>"; };
-		A61F72000000000000000008 /* dciodvfy.UPSTREAM.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = dciodvfy.UPSTREAM.json; path = Binaries/dciodvfy.UPSTREAM.json; sourceTree = SOURCE_ROOT; };
-		A61F72000000000000000009 /* dciodvfy.README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; name = dciodvfy.README.md; path = Binaries/dciodvfy.README.md; sourceTree = SOURCE_ROOT; };
-		A61F7200000000000000000A /* dciodvfy.LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = dciodvfy.LICENSE.txt; path = Binaries/dciodvfy.LICENSE.txt; sourceTree = SOURCE_ROOT; };
 		848327AA15ED08F3003BAEEB /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/CustomIntervalPanel.xib; sourceTree = "<group>"; };
 		8483ABA50E1BE33900C21B31 /* crossCursor.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; name = crossCursor.tif; path = Cursors/crossCursor.tif; sourceTree = "<group>"; };
 		848CE28E145AC9AE00BEB249 /* curvedPath.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = curvedPath.icns; sourceTree = "<group>"; };
@@ -1319,6 +1296,7 @@
 		84C450F51003384000138F70 /* OSIWindow.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = OSIWindow.m; sourceTree = "<group>"; };
 		84D7BBE1154A941A007B5A86 /* NSNotificationCenter+N2.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = "NSNotificationCenter+N2.h"; sourceTree = "<group>"; };
 		84D7BBE2154A941A007B5A86 /* NSNotificationCenter+N2.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = "NSNotificationCenter+N2.mm"; sourceTree = "<group>"; };
+		8651938FF95C43CFAC9A5CD1 /* Horos/Sources/HorosAlertPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/HorosAlertPresenter.swift; sourceTree = SOURCE_ROOT; };
 		8B15E1602347CA600010A147 /* Horos.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Horos.entitlements; sourceTree = "<group>"; };
 		8CC299D32F3158B400669578 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/OSIPACSOnDemand.xib; sourceTree = "<group>"; };
 		8CC299D52F3158B500669578 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/OSIViewerPreferencePanePref.xib; sourceTree = "<group>"; };
@@ -1352,6 +1330,15 @@
 		99C0EE22202A70CB00D88E8D /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
 		A085E103141E53210072BF0D /* DCMUSRegion.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DCMUSRegion.h; sourceTree = "<group>"; };
 		A085E104141E53210072BF0D /* DCMUSRegion.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = DCMUSRegion.m; sourceTree = "<group>"; };
+		A11C0DE10000000000000001 /* HorosToolMode.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = HorosToolMode.h; sourceTree = "<group>"; };
+		A61F71000000000000000003 /* nifti1_io_version.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = nifti1_io_version.h; sourceTree = "<group>"; };
+		A61F71000000000000000004 /* znzlib_version.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = znzlib_version.h; sourceTree = "<group>"; };
+		A61F71000000000000000005 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
+		A61F71000000000000000006 /* UPSTREAM.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = UPSTREAM.json; sourceTree = "<group>"; };
+		A61F71000000000000000007 /* README.horos.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.horos.md; sourceTree = "<group>"; };
+		A61F72000000000000000008 /* dciodvfy.UPSTREAM.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = dciodvfy.UPSTREAM.json; path = Binaries/dciodvfy.UPSTREAM.json; sourceTree = SOURCE_ROOT; };
+		A61F72000000000000000009 /* dciodvfy.README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; name = dciodvfy.README.md; path = Binaries/dciodvfy.README.md; sourceTree = SOURCE_ROOT; };
+		A61F7200000000000000000A /* dciodvfy.LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = dciodvfy.LICENSE.txt; path = Binaries/dciodvfy.LICENSE.txt; sourceTree = SOURCE_ROOT; };
 		A90C722516E4F0B90060302F /* MANIX-IM-0001-0021.dcm */ = {isa = PBXFileReference; lastKnownFileType = file; path = "MANIX-IM-0001-0021.dcm"; sourceTree = "<group>"; };
 		A90C722616E4F0B90060302F /* PNEUMATIX-IM-0001-0010.dcm */ = {isa = PBXFileReference; lastKnownFileType = file; path = "PNEUMATIX-IM-0001-0010.dcm"; sourceTree = "<group>"; };
 		A917CF190BF49314002F415E /* HUDLeftArrowButtonNeutral.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = HUDLeftArrowButtonNeutral.tif; sourceTree = "<group>"; };
@@ -1540,12 +1527,6 @@
 		AB4A6C9D056E81FA009E6C6E /* SplashScreen.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = SplashScreen.m; sourceTree = "<group>"; };
 		AB4A6DF3056EC14E009E6C6E /* XMLController.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = XMLController.h; sourceTree = "<group>"; };
 		AB4A6DF4056EC14E009E6C6E /* XMLController.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = XMLController.m; sourceTree = "<group>"; };
-		C0DE26090500000000000002 /* HorosDICOMMetadata.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = HorosDICOMMetadata.m; sourceTree = "<group>"; };
-		C0DE26090500000000000003 /* HorosDICOMMetadata.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = HorosDICOMMetadata.h; sourceTree = "<group>"; };
-		C0DE26091000000000000002 /* HorosDCMTKBridgeLoader.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = HorosDCMTKBridgeLoader.m; sourceTree = "<group>"; };
-		C0DE26091000000000000003 /* HorosDCMTKBridgeLoader.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = HorosDCMTKBridgeLoader.h; sourceTree = "<group>"; };
-		C0DE26090600000000000002 /* HorosJPEGCodecBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = HorosJPEGCodecBridge.mm; sourceTree = "<group>"; };
-		C0DE26090600000000000003 /* HorosJPEGCodecBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = HorosJPEGCodecBridge.h; sourceTree = "<group>"; };
 		AB4E3CAE05ADDE13001411D1 /* DicomDirParser.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DicomDirParser.h; sourceTree = "<group>"; };
 		AB4E3CAF05ADDE13001411D1 /* DicomDirParser.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = DicomDirParser.m; sourceTree = "<group>"; };
 		AB5E1A300595697700C48BEB /* Accelerate.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Accelerate.framework; path = /System/Library/Frameworks/Accelerate.framework; sourceTree = "<absolute>"; };
@@ -1555,7 +1536,6 @@
 		AB6F34FC0574081F00CDCA47 /* Wait.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = Wait.m; sourceTree = "<group>"; };
 		AB6FF5950A47D08000C501F0 /* DefaultsOsiriX.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DefaultsOsiriX.h; sourceTree = "<group>"; };
 		AB6FF5960A47D08000C501F0 /* DefaultsOsiriX.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = DefaultsOsiriX.m; path = Horos/Sources/DefaultsOsiriX.m; sourceTree = SOURCE_ROOT; };
-		F4D1C0A10002000000000001 /* DICOMValidator.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = DICOMValidator.mm; path = DICOMValidator/DICOMValidator.mm; sourceTree = SOURCE_ROOT; };
 		AB724FF60ADE6ECB00A212A0 /* DICOMValidator */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = DICOMValidator; sourceTree = BUILT_PRODUCTS_DIR; };
 		AB73E13606497EDA00545980 /* PreviewView.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = PreviewView.h; sourceTree = "<group>"; };
 		AB73E13706497EDA00545980 /* PreviewView.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = PreviewView.m; sourceTree = "<group>"; };
@@ -1574,11 +1554,6 @@
 		AB87FA770C06BEB200CD2976 /* nifti1_io.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = nifti1_io.h; sourceTree = "<group>"; };
 		AB87FA780C06BEB200CD2976 /* znzlib.c */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.c; path = znzlib.c; sourceTree = "<group>"; };
 		AB87FA790C06BEB200CD2976 /* znzlib.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = znzlib.h; sourceTree = "<group>"; };
-		A61F71000000000000000003 /* nifti1_io_version.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = nifti1_io_version.h; sourceTree = "<group>"; };
-		A61F71000000000000000004 /* znzlib_version.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = znzlib_version.h; sourceTree = "<group>"; };
-		A61F71000000000000000005 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
-		A61F71000000000000000006 /* UPSTREAM.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = UPSTREAM.json; sourceTree = "<group>"; };
-		A61F71000000000000000007 /* README.horos.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.horos.md; sourceTree = "<group>"; };
 		AB9139B706839830006F3936 /* PIC.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = PIC.icns; sourceTree = "<group>"; };
 		AB92A3A70642B32D0048DC15 /* SmallLogo.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = SmallLogo.tif; sourceTree = "<group>"; };
 		AB932A950EA38DEF0006DF1B /* CobbAngle.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = CobbAngle.tif; sourceTree = "<group>"; };
@@ -1640,6 +1615,12 @@
 		ABFA7CD2056056F300963FF8 /* DicomData.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = DicomData.m; sourceTree = "<group>"; };
 		ABFA7CD3056056F300963FF8 /* DicomData.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = DicomData.h; sourceTree = "<group>"; };
 		ABFF0A95056D97800066794C /* ApplicationServices.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ApplicationServices.framework; path = /System/Library/Frameworks/ApplicationServices.framework; sourceTree = "<absolute>"; };
+		B3A8E0020000000000000002 /* Network.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Network.framework; path = System/Library/Frameworks/Network.framework; sourceTree = SDKROOT; };
+		B3A8E0030000000000000002 /* CoreImage.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreImage.framework; path = System/Library/Frameworks/CoreImage.framework; sourceTree = SDKROOT; };
+		B4A120260002000000000001 /* Horos/Sources/ImageProcessing/MRIBrainVolume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/ImageProcessing/MRIBrainVolume.swift; sourceTree = SOURCE_ROOT; };
+		B4A120260002000000000002 /* Horos/Sources/ImageProcessing/MRIBrainExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/ImageProcessing/MRIBrainExtractor.swift; sourceTree = SOURCE_ROOT; };
+		B4A120260002000000000003 /* Horos/Sources/ImageProcessing/MRIBrainDICOMLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/ImageProcessing/MRIBrainDICOMLoader.swift; sourceTree = SOURCE_ROOT; };
+		B4A120260002000000000004 /* Horos/Sources/MetalViewer/MetalBrainVolume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalBrainVolume.swift; sourceTree = SOURCE_ROOT; };
 		B78DA71A0ACEDA9A005C2C04 /* Shutter.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = Shutter.tif; sourceTree = "<group>"; };
 		B7CDAD000AB30E7600068D70 /* page.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = page.tif; sourceTree = "<group>"; };
 		B7CDAD010AB30E7600068D70 /* pdf.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = pdf.tif; sourceTree = "<group>"; };
@@ -1660,7 +1641,7 @@
 		BF3485760951270C00B05AD2 /* SendController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SendController.h; sourceTree = "<group>"; };
 		BF3485770951270C00B05AD2 /* SendController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = SendController.m; sourceTree = "<group>"; };
 		BF398B8A065B124700AD1F25 /* InArrow.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = InArrow.tif; sourceTree = "<group>"; };
-		BF3BB37E067808D5004F6E91 /* DCMTransferSyntax.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Horos/Sources/DCMTransferSyntax.h; sourceTree = SOURCE_ROOT; };
+		BF3BB37E067808D5004F6E91 /* Horos/Sources/DCMTransferSyntax.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Horos/Sources/DCMTransferSyntax.h; sourceTree = SOURCE_ROOT; };
 		BF3BB37F067808D5004F6E91 /* DCMTransferSyntax.mm */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.cpp.objcpp; name = DCMTransferSyntax.mm; path = Horos/Sources/DCMTransferSyntax.mm; sourceTree = SOURCE_ROOT; };
 		BF4108E60B126C7800AAC648 /* DarkBox.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DarkBox.h; sourceTree = "<group>"; };
 		BF4108E70B126C7800AAC648 /* DarkBox.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = DarkBox.m; sourceTree = "<group>"; };
@@ -1677,7 +1658,7 @@
 		BF5C0185065320A800BAFCF7 /* ImageAndTextCell.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = ImageAndTextCell.h; sourceTree = "<group>"; };
 		BF5C0186065320A800BAFCF7 /* ImageAndTextCell.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = ImageAndTextCell.m; sourceTree = "<group>"; };
 		BF5F14C20B14E12700B309B9 /* CoreVideo.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreVideo.framework; path = /System/Library/Frameworks/CoreVideo.framework; sourceTree = "<absolute>"; };
-		BF61E58C06A5BB9E001C0B29 /* DCMCalendarDate.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Horos/Sources/DCMCalendarDate.h; sourceTree = SOURCE_ROOT; };
+		BF61E58C06A5BB9E001C0B29 /* Horos/Sources/DCMCalendarDate.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Horos/Sources/DCMCalendarDate.h; sourceTree = SOURCE_ROOT; };
 		BF61E58D06A5BB9E001C0B29 /* DCMCalendarDate.mm */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.cpp.objcpp; name = DCMCalendarDate.mm; path = Horos/Sources/DCMCalendarDate.mm; sourceTree = SOURCE_ROOT; };
 		BF76A59706ACC6FD00FABE42 /* ButtonAndTextField.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ButtonAndTextField.h; sourceTree = "<group>"; };
 		BF76A59806ACC6FD00FABE42 /* ButtonAndTextField.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = ButtonAndTextField.m; sourceTree = "<group>"; };
@@ -1703,13 +1684,28 @@
 		BFD4BFF106F2A96900EC9A90 /* RotateCursor.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = RotateCursor.tif; sourceTree = "<group>"; };
 		BFD4BFF206F2A96900EC9A90 /* StackCursor.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = StackCursor.tif; sourceTree = "<group>"; };
 		BFD4BFF306F2A96900EC9A90 /* ZoomCursor.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = ZoomCursor.tif; sourceTree = "<group>"; };
-		BFEB76370677FDA700F242F3 /* DCMTagDictionary.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = Horos/Sources/DCMTagDictionary.h; sourceTree = SOURCE_ROOT; };
+		BFEB76370677FDA700F242F3 /* Horos/Sources/DCMTagDictionary.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = Horos/Sources/DCMTagDictionary.h; sourceTree = SOURCE_ROOT; };
 		BFEB76380677FDA700F242F3 /* DCMTagDictionary.mm */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.cpp.objcpp; name = DCMTagDictionary.mm; path = Horos/Sources/DCMTagDictionary.mm; sourceTree = SOURCE_ROOT; };
-		BFEB76390677FDA700F242F3 /* DCMTagForNameDictionary.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = Horos/Sources/DCMTagForNameDictionary.h; sourceTree = SOURCE_ROOT; };
+		BFEB76390677FDA700F242F3 /* Horos/Sources/DCMTagForNameDictionary.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = Horos/Sources/DCMTagForNameDictionary.h; sourceTree = SOURCE_ROOT; };
 		BFEB763A0677FDA700F242F3 /* DCMTagForNameDictionary.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; name = DCMTagForNameDictionary.m; path = Horos/Sources/DCMTagForNameDictionary.m; sourceTree = SOURCE_ROOT; };
-		BFEB763C0677FDA700F242F3 /* DCMTagDictionaryCompatibility.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Horos/Resources/DCMTagDictionaryCompatibility.json; sourceTree = SOURCE_ROOT; };
+		BFEB763C0677FDA700F242F3 /* Horos/Resources/DCMTagDictionaryCompatibility.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Horos/Resources/DCMTagDictionaryCompatibility.json; sourceTree = SOURCE_ROOT; };
 		BFF5D23E09F93B3F0077E16B /* LogManager.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LogManager.h; sourceTree = "<group>"; };
 		BFF5D23F09F93B3F0077E16B /* LogManager.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = LogManager.mm; sourceTree = "<group>"; };
+		C0C0A0000000000000000001 /* DDKeychain.LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = DDKeychain.LICENSE.txt; path = Horos/Sources/DDKeychain.LICENSE.txt; sourceTree = SOURCE_ROOT; };
+		C0DE26090500000000000002 /* HorosDICOMMetadata.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = HorosDICOMMetadata.m; sourceTree = "<group>"; };
+		C0DE26090500000000000003 /* HorosDICOMMetadata.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = HorosDICOMMetadata.h; sourceTree = "<group>"; };
+		C0DE26090600000000000002 /* HorosJPEGCodecBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = HorosJPEGCodecBridge.mm; sourceTree = "<group>"; };
+		C0DE26090600000000000003 /* HorosJPEGCodecBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = HorosJPEGCodecBridge.h; sourceTree = "<group>"; };
+		C0DE26091000000000000002 /* HorosDCMTKBridgeLoader.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = HorosDCMTKBridgeLoader.m; sourceTree = "<group>"; };
+		C0DE26091000000000000003 /* HorosDCMTKBridgeLoader.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = HorosDCMTKBridgeLoader.h; sourceTree = "<group>"; };
+		C0DE26091000000000000012 /* Horos/Sources/MetalViewer/MetalPipelineCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalPipelineCache.swift; sourceTree = SOURCE_ROOT; };
+		C0DE26091000000000000022 /* Horos/Sources/MetalViewer/MetalViewerCachePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalViewerCachePolicy.swift; sourceTree = SOURCE_ROOT; };
+		C0DE26091200000000000002 /* Horos/Sources/HorosBonjourBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/HorosBonjourBrowser.swift; sourceTree = SOURCE_ROOT; };
+		C0DE26091200000000000004 /* Horos/Sources/HorosBonjourAdvertisement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/HorosBonjourAdvertisement.swift; sourceTree = SOURCE_ROOT; };
+		C0DE26091200000000000006 /* Horos/Sources/HorosBonjourService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/HorosBonjourService.swift; sourceTree = SOURCE_ROOT; };
+		C0DE26091200000000000008 /* Horos/Sources/HorosDatabaseTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/HorosDatabaseTransport.swift; sourceTree = SOURCE_ROOT; };
+		C0DE2609120000000000000A /* Horos/Sources/MetalViewer/MetalPerformanceTrace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalPerformanceTrace.swift; sourceTree = SOURCE_ROOT; };
+		C0DE26091600000000000002 /* Horos/Sources/HorosDatabaseServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/HorosDatabaseServer.swift; sourceTree = SOURCE_ROOT; };
 		CE03A3CB0EA2AE0300951EF4 /* iPhone.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = iPhone.tif; sourceTree = "<group>"; };
 		CE06475110F12DA500551AD9 /* PlayTemplate.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = PlayTemplate.png; sourceTree = "<group>"; };
 		CE0CB16F084A623C00C6385F /* DCMPix.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = DCMPix.m; path = Horos/Sources/DCMPix.m; sourceTree = SOURCE_ROOT; };
@@ -1761,7 +1757,7 @@
 		CE74DEAF08CCE0C1005D12A7 /* SagOpposite.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = SagOpposite.tif; sourceTree = "<group>"; };
 		CE790A18105D4DE200CE6AAF /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		CE790A19105D4DE200CE6AAF /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
-		CE79D9860FD84C350043DD73 /* DCMAbstractSyntaxUID.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Horos/Sources/DCMAbstractSyntaxUID.h; sourceTree = SOURCE_ROOT; };
+		CE79D9860FD84C350043DD73 /* Horos/Sources/DCMAbstractSyntaxUID.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Horos/Sources/DCMAbstractSyntaxUID.h; sourceTree = SOURCE_ROOT; };
 		CE79D9870FD84C350043DD73 /* DCMAbstractSyntaxUID.mm */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.cpp.objcpp; name = DCMAbstractSyntaxUID.mm; path = Horos/Sources/DCMAbstractSyntaxUID.mm; sourceTree = SOURCE_ROOT; };
 		CE897DD30C21D951005C669E /* texture.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; name = texture.tif; path = Icons/texture.tif; sourceTree = "<group>"; };
 		CE8CDAF112B3C88D00268E4F /* DatabaseIcon.tif */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = DatabaseIcon.tif; sourceTree = "<group>"; };
@@ -1808,8 +1804,6 @@
 		CEB98BC2133508040083F3FD /* OSIHotKeysPref.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = OSIHotKeysPref.m; sourceTree = "<group>"; };
 		CEB98BE1133508180083F3FD /* OSIHangingPreferencePanePref.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = OSIHangingPreferencePanePref.h; sourceTree = "<group>"; };
 		CEB98BE2133508180083F3FD /* OSIHangingPreferencePanePref.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = OSIHangingPreferencePanePref.m; sourceTree = "<group>"; };
-		8651938FF95C43CFAC9A5CD1 /* Horos/Sources/HorosAlertPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/HorosAlertPresenter.swift; sourceTree = SOURCE_ROOT; };
-		E9216B1B86854BA881AB5AF7 /* GeneralSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralSettingsPane.swift; sourceTree = "<group>"; };
 		CEB98C0D133508350083F3FD /* OSIDatabasePreferencePanePref.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = OSIDatabasePreferencePanePref.h; sourceTree = "<group>"; };
 		CEB98C0E133508350083F3FD /* OSIDatabasePreferencePanePref.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = OSIDatabasePreferencePanePref.m; sourceTree = "<group>"; };
 		CEB98C5D1335085D0083F3FD /* OSICDPreferencePanePref.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = OSICDPreferencePanePref.h; sourceTree = "<group>"; };
@@ -1852,6 +1846,7 @@
 		CEF0E5FF06AEF326001FF9E5 /* Mailer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Mailer.h; sourceTree = "<group>"; };
 		CEF0E60006AEF326001FF9E5 /* Mailer.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = Mailer.m; sourceTree = "<group>"; };
 		CEF0E6DA06AEF5CB001FF9E5 /* Carbon.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Carbon.framework; path = /System/Library/Frameworks/Carbon.framework; sourceTree = "<absolute>"; };
+		E9216B1B86854BA881AB5AF7 /* GeneralSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralSettingsPane.swift; sourceTree = "<group>"; };
 		F3A24302289570ED00E2547B /* Changelog.md */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = net.daringfireball.markdown; path = Changelog.md; sourceTree = "<group>"; };
 		F3C3F0702893A429004B2F61 /* Horos.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Horos.xcconfig; path = Horos/Horos.xcconfig; sourceTree = "<group>"; };
 		F3D78C9D2892994600148FE5 /* Config.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
@@ -1861,33 +1856,15 @@
 		F4A100000002000000000002 /* Horos/Sources/MetalViewer/MetalViewerWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalViewerWindowController.swift; sourceTree = SOURCE_ROOT; };
 		F4A100000002000000000003 /* Horos/Sources/MetalViewer/MetalImageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalImageView.swift; sourceTree = SOURCE_ROOT; };
 		F4A100000002000000000004 /* Horos/Sources/MetalViewer/MetalViewerRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalViewerRenderer.swift; sourceTree = SOURCE_ROOT; };
-		C0DE26091000000000000012 /* MetalPipelineCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalPipelineCache.swift; sourceTree = SOURCE_ROOT; };
-		C0DE2609120000000000000A /* MetalPerformanceTrace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalPerformanceTrace.swift; sourceTree = SOURCE_ROOT; };
-		C0DE26091200000000000002 /* HorosBonjourBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/HorosBonjourBrowser.swift; sourceTree = SOURCE_ROOT; };
-		C0DE26091200000000000004 /* HorosBonjourAdvertisement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/HorosBonjourAdvertisement.swift; sourceTree = SOURCE_ROOT; };
-		C0DE26091200000000000006 /* HorosBonjourService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/HorosBonjourService.swift; sourceTree = SOURCE_ROOT; };
-		C0DE26091200000000000008 /* HorosDatabaseTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/HorosDatabaseTransport.swift; sourceTree = SOURCE_ROOT; };
-		C0DE26091600000000000002 /* HorosDatabaseServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/HorosDatabaseServer.swift; sourceTree = SOURCE_ROOT; };
-		C0DE26091000000000000022 /* MetalViewerCachePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalViewerCachePolicy.swift; sourceTree = SOURCE_ROOT; };
 		F4A100000002000000000005 /* Horos/Sources/MetalViewer/MetalShaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Horos/Sources/MetalViewer/MetalShaders.metal; sourceTree = SOURCE_ROOT; };
 		F4A100000002000000000006 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
 		F4A100000002000000000007 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
 		F4A100000002000000000008 /* Horos/Sources/MetalViewer/MetalViewerModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalViewerModels.swift; sourceTree = SOURCE_ROOT; };
-		F4D1C0DE0002000000000001 /* Horos/Sources/MetalViewer/SwiftDICOMReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/SwiftDICOMReader.swift; sourceTree = SOURCE_ROOT; };
-		F4D1C0DE0012000000000001 /* DICOMImportMetadataParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/DICOMImportMetadataParser.swift; sourceTree = SOURCE_ROOT; };
-		F4D1C0DE0012000000000002 /* SwiftDICOMImportMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/SwiftDICOMImportMetadata.swift; sourceTree = SOURCE_ROOT; };
 		F4A100000002000000000009 /* Horos/Sources/MetalViewer/MetalViewerPaneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalViewerPaneView.swift; sourceTree = SOURCE_ROOT; };
 		F4A10000000200000000000A /* Horos/Sources/MetalViewer/MetalViewerToolbarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalViewerToolbarView.swift; sourceTree = SOURCE_ROOT; };
-		F4B200000002000000000001 /* Horos/Sources/MetalViewer/MetalStudyROI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalStudyROI.swift; sourceTree = SOURCE_ROOT; };
-		F4B200000002000000000010 /* MetalSegmentationApprovalStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalSegmentationApprovalStore.swift; sourceTree = SOURCE_ROOT; };
-		F4B200000002000000000011 /* MetalStudyROIContourSeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalStudyROIContourSeed.swift; sourceTree = SOURCE_ROOT; };
-		F4B200000002000000000012 /* MetalStudyROIContourControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalStudyROIContourControls.swift; sourceTree = SOURCE_ROOT; };
-		F4B200000002000000000002 /* Horos/Sources/MetalViewer/MetalStudyROISegBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = Horos/Sources/MetalViewer/MetalStudyROISegBridge.mm; sourceTree = SOURCE_ROOT; };
-		F4B200000002000000000003 /* Horos/Sources/MetalViewer/MetalStudyROISegBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Horos/Sources/MetalViewer/MetalStudyROISegBridge.h; sourceTree = SOURCE_ROOT; };
 		F4A10000000200000000000B /* Horos/Sources/MetalViewer/MetalViewerScoutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalViewerScoutView.swift; sourceTree = SOURCE_ROOT; };
 		F4A10000000200000000000C /* Horos/Sources/MetalViewer/Metal3DViewerLauncher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/Metal3DViewerLauncher.swift; sourceTree = SOURCE_ROOT; };
 		F4A10000000200000000000D /* Horos/Sources/MetalViewer/Metal3DViewerWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/Metal3DViewerWindowController.swift; sourceTree = SOURCE_ROOT; };
-		F4FACE0F0002000000000001 /* FaceOffSurfaceLandmarks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/FaceOffSurfaceLandmarks.swift; sourceTree = SOURCE_ROOT; };
 		F4A10000000200000000000E /* Horos/Sources/MetalViewer/Metal3DViewerToolbarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/Metal3DViewerToolbarController.swift; sourceTree = SOURCE_ROOT; };
 		F4A10000000200000000000F /* Horos/Sources/MetalViewer/Metal3DVolumeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/Metal3DVolumeView.swift; sourceTree = SOURCE_ROOT; };
 		F4A100000002000000000010 /* Horos/Sources/MetalViewer/Metal3DVolumeRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/Metal3DVolumeRenderer.swift; sourceTree = SOURCE_ROOT; };
@@ -1896,35 +1873,42 @@
 		F4A100000002000000000013 /* Horos/Sources/MetalViewer/Metal3DHistogramPanelController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/Metal3DHistogramPanelController.swift; sourceTree = SOURCE_ROOT; };
 		F4A100000002000000000014 /* Horos/Sources/MetalViewer/MetalPreviewImageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalPreviewImageView.swift; sourceTree = SOURCE_ROOT; };
 		F4A100000002000000000015 /* Horos/Sources/HorosSettingsWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/HorosSettingsWindowController.swift; sourceTree = SOURCE_ROOT; };
-		F4A100000002000000000020 /* Horos/Sources/HorosDatabaseNetworkSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/HorosDatabaseNetworkSettings.swift; sourceTree = SOURCE_ROOT; };
-		F4AC70010002000000000001 /* HorosActivityTaskCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HorosActivityTaskCoordinator.swift; path = Horos/Sources/HorosActivityTaskCoordinator.swift; sourceTree = SOURCE_ROOT; };
-		F4AC70010003000000000001 /* HorosSwiftInterop.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = HorosSwiftInterop.h; path = Horos/Sources/HorosSwiftInterop.h; sourceTree = SOURCE_ROOT; };
-		F4AC70010003000000000002 /* HorosActivityScope.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = HorosActivityScope.h; path = Horos/Sources/HorosActivityScope.h; sourceTree = SOURCE_ROOT; };
-		F4D1EC700002000000000001 /* HorosDirectTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HorosDirectTransfer.swift; path = Horos/Sources/HorosDirectTransfer.swift; sourceTree = SOURCE_ROOT; };
-		F4D1EC700002000000000002 /* HorosDirectTransferDICOM.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = HorosDirectTransferDICOM.h; path = Horos/Sources/HorosDirectTransferDICOM.h; sourceTree = SOURCE_ROOT; };
 		F4A100000002000000000016 /* Horos/Sources/MetalViewer/Metal3DSurfaceExtractor.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = Horos/Sources/MetalViewer/Metal3DSurfaceExtractor.mm; sourceTree = SOURCE_ROOT; };
 		F4A100000002000000000017 /* Horos/Sources/MetalViewer/Metal3DSurfaceExtractor.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Horos/Sources/MetalViewer/Metal3DSurfaceExtractor.h; sourceTree = SOURCE_ROOT; };
 		F4A100000002000000000018 /* Horos/Sources/MetalViewer/MetalTumourSeedSRBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = Horos/Sources/MetalViewer/MetalTumourSeedSRBridge.mm; sourceTree = SOURCE_ROOT; };
 		F4A100000002000000000019 /* Horos/Sources/MetalViewer/MetalTumourSeedSRBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Horos/Sources/MetalViewer/MetalTumourSeedSRBridge.h; sourceTree = SOURCE_ROOT; };
+		F4A100000002000000000020 /* Horos/Sources/HorosDatabaseNetworkSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/HorosDatabaseNetworkSettings.swift; sourceTree = SOURCE_ROOT; };
+		F4A100100001000000000002 /* libHorosModernDCMTKBridge.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libHorosModernDCMTKBridge.dylib; path = DCMTK/libHorosModernDCMTKBridge.dylib; sourceTree = BUILT_PRODUCTS_DIR; };
+		F4A200000002000000000001 /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
+		F4AC70010002000000000001 /* HorosActivityTaskCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HorosActivityTaskCoordinator.swift; path = Horos/Sources/HorosActivityTaskCoordinator.swift; sourceTree = SOURCE_ROOT; };
+		F4AC70010003000000000001 /* HorosSwiftInterop.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = HorosSwiftInterop.h; path = Horos/Sources/HorosSwiftInterop.h; sourceTree = SOURCE_ROOT; };
+		F4AC70010003000000000002 /* HorosActivityScope.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = HorosActivityScope.h; path = Horos/Sources/HorosActivityScope.h; sourceTree = SOURCE_ROOT; };
+		F4B200000002000000000001 /* Horos/Sources/MetalViewer/MetalStudyROI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalStudyROI.swift; sourceTree = SOURCE_ROOT; };
+		F4B200000002000000000002 /* Horos/Sources/MetalViewer/MetalStudyROISegBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = Horos/Sources/MetalViewer/MetalStudyROISegBridge.mm; sourceTree = SOURCE_ROOT; };
+		F4B200000002000000000003 /* Horos/Sources/MetalViewer/MetalStudyROISegBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Horos/Sources/MetalViewer/MetalStudyROISegBridge.h; sourceTree = SOURCE_ROOT; };
+		F4B200000002000000000010 /* Horos/Sources/MetalViewer/MetalSegmentationApprovalStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalSegmentationApprovalStore.swift; sourceTree = SOURCE_ROOT; };
+		F4B200000002000000000011 /* Horos/Sources/MetalViewer/MetalStudyROIContourSeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalStudyROIContourSeed.swift; sourceTree = SOURCE_ROOT; };
+		F4B200000002000000000012 /* Horos/Sources/MetalViewer/MetalStudyROIContourControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalStudyROIContourControls.swift; sourceTree = SOURCE_ROOT; };
 		F4B300000002000000000001 /* Horos/Sources/MetalViewer/MetalLegacyROISRBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = Horos/Sources/MetalViewer/MetalLegacyROISRBridge.mm; sourceTree = SOURCE_ROOT; };
 		F4B300000002000000000002 /* Horos/Sources/MetalViewer/MetalLegacyROISRBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Horos/Sources/MetalViewer/MetalLegacyROISRBridge.h; sourceTree = SOURCE_ROOT; };
-		F4A100100001000000000002 /* libHorosModernDCMTKBridge.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libHorosModernDCMTKBridge.dylib; path = DCMTK/libHorosModernDCMTKBridge.dylib; sourceTree = BUILT_PRODUCTS_DIR; };
-		F4D1C0A10002000000000002 /* StructuredReportSupport.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = StructuredReportSupport.m; path = Horos/Sources/StructuredReportSupport.m; sourceTree = SOURCE_ROOT; };
-		F4D1C0A10002000000000003 /* StructuredReportSupport.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = StructuredReportSupport.h; path = Horos/Sources/StructuredReportSupport.h; sourceTree = SOURCE_ROOT; };
-		F4A200000002000000000001 /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
+		F4B700000002000000000001 /* Horos/Sources/MetalViewer/HorosPhoneVolumeExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/HorosPhoneVolumeExporter.swift; sourceTree = SOURCE_ROOT; };
 		F4CDA0020000000000000001 /* HorosDataModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HorosDataModels.swift; sourceTree = "<group>"; };
 		F4CDA0020000000000000002 /* HorosDataStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HorosDataStore.swift; sourceTree = "<group>"; };
 		F4CDA0020000000000000003 /* SmartAlbumEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SmartAlbumEditor.swift; path = Horos/Sources/SmartAlbumEditor.swift; sourceTree = SOURCE_ROOT; };
-		F4E700020000000000000001 /* SurgicalProcedureImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SurgicalProcedureImporter.swift; path = Horos/Sources/SurgicalProcedureImporter.swift; sourceTree = SOURCE_ROOT; };
-		F4E700020000000000000002 /* SurgicalProcedureTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SurgicalProcedureTimeline.swift; path = Horos/Sources/SurgicalProcedureTimeline.swift; sourceTree = SOURCE_ROOT; };
-		F4E709230002000000000001 /* ClinicAlbumMatching.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ClinicAlbumMatching.swift; path = Horos/Sources/ClinicAlbumMatching.swift; sourceTree = SOURCE_ROOT; };
-		F4E709230002000000000002 /* ClinicAlbumImportController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ClinicAlbumImportController.swift; path = Horos/Sources/ClinicAlbumImportController.swift; sourceTree = SOURCE_ROOT; };
-		F4E709230002000000000003 /* ClinicAlbumOCR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ClinicAlbumOCR.swift; path = Horos/Sources/ClinicAlbumOCR.swift; sourceTree = SOURCE_ROOT; };
 		F4CF00000000000000000002 /* CFNetwork.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CFNetwork.framework; path = System/Library/Frameworks/CFNetwork.framework; sourceTree = SDKROOT; };
-		B3A8E0020000000000000002 /* Network.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Network.framework; path = System/Library/Frameworks/Network.framework; sourceTree = SDKROOT; };
-		B3A8E0030000000000000002 /* CoreImage.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreImage.framework; path = System/Library/Frameworks/CoreImage.framework; sourceTree = SDKROOT; };
 		F4CF00000000000000000004 /* CoreFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreFoundation.framework; path = System/Library/Frameworks/CoreFoundation.framework; sourceTree = SDKROOT; };
 		F4CTXCL0000000000000002 /* ContextCleaner.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = ContextCleaner.mm; sourceTree = "<group>"; };
+		F4D1C0A10002000000000001 /* DICOMValidator.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = DICOMValidator.mm; path = DICOMValidator/DICOMValidator.mm; sourceTree = SOURCE_ROOT; };
+		F4D1C0A10002000000000002 /* StructuredReportSupport.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = StructuredReportSupport.m; path = Horos/Sources/StructuredReportSupport.m; sourceTree = SOURCE_ROOT; };
+		F4D1C0A10002000000000003 /* StructuredReportSupport.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = StructuredReportSupport.h; path = Horos/Sources/StructuredReportSupport.h; sourceTree = SOURCE_ROOT; };
+		F4D1C0DE0002000000000001 /* Horos/Sources/MetalViewer/SwiftDICOMReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/SwiftDICOMReader.swift; sourceTree = SOURCE_ROOT; };
+		F4D1C0DE0012000000000001 /* Horos/Sources/DICOMImportMetadataParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/DICOMImportMetadataParser.swift; sourceTree = SOURCE_ROOT; };
+		F4D1C0DE0012000000000002 /* Horos/Sources/SwiftDICOMImportMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/SwiftDICOMImportMetadata.swift; sourceTree = SOURCE_ROOT; };
+		F4D1EC700002000000000001 /* HorosDirectTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HorosDirectTransfer.swift; path = Horos/Sources/HorosDirectTransfer.swift; sourceTree = SOURCE_ROOT; };
+		F4D1EC700002000000000002 /* HorosDirectTransferDICOM.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = HorosDirectTransferDICOM.h; path = Horos/Sources/HorosDirectTransferDICOM.h; sourceTree = SOURCE_ROOT; };
+		F4DC37010001000000000002 /* HorosQueryRetrieveServer.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = HorosQueryRetrieveServer.cpp; sourceTree = "<group>"; };
+		F4DC37010001000000000003 /* HorosQueryRetrieveServer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = HorosQueryRetrieveServer.h; sourceTree = "<group>"; };
+		F4DC37010001000000000004 /* HorosDICOMStoreValidation.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = HorosDICOMStoreValidation.h; sourceTree = "<group>"; };
 		F4DCM000000200000000001 /* IOKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = IOKit.framework; path = System/Library/Frameworks/IOKit.framework; sourceTree = SDKROOT; };
 		F4DCM000000200000000002 /* Accelerate.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Accelerate.framework; path = System/Library/Frameworks/Accelerate.framework; sourceTree = SDKROOT; };
 		F4DCM000000200000000003 /* ApplicationServices.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ApplicationServices.framework; path = System/Library/Frameworks/ApplicationServices.framework; sourceTree = SDKROOT; };
@@ -1932,12 +1916,21 @@
 		F4DCM000000200000000005 /* libz.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libz.tbd; path = usr/lib/libz.tbd; sourceTree = SDKROOT; };
 		F4DEC000000200000000001 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		F4DEC000000200000000002 /* Quartz.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Quartz.framework; path = System/Library/Frameworks/Quartz.framework; sourceTree = SDKROOT; };
+		F4E700020000000000000001 /* SurgicalProcedureImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SurgicalProcedureImporter.swift; path = Horos/Sources/SurgicalProcedureImporter.swift; sourceTree = SOURCE_ROOT; };
+		F4E700020000000000000002 /* SurgicalProcedureTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SurgicalProcedureTimeline.swift; path = Horos/Sources/SurgicalProcedureTimeline.swift; sourceTree = SOURCE_ROOT; };
+		F4E709230002000000000001 /* ClinicAlbumMatching.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ClinicAlbumMatching.swift; path = Horos/Sources/ClinicAlbumMatching.swift; sourceTree = SOURCE_ROOT; };
+		F4E709230002000000000002 /* ClinicAlbumImportController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ClinicAlbumImportController.swift; path = Horos/Sources/ClinicAlbumImportController.swift; sourceTree = SOURCE_ROOT; };
+		F4E709230002000000000003 /* ClinicAlbumOCR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ClinicAlbumOCR.swift; path = Horos/Sources/ClinicAlbumOCR.swift; sourceTree = SOURCE_ROOT; };
+		F4F202600002000000000001 /* Horos/Sources/FrameViewer/FramePlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/FrameViewer/FramePlan.swift; sourceTree = SOURCE_ROOT; };
+		F4F202600002000000000002 /* Horos/Sources/FrameViewer/FrameElectrodeGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/FrameViewer/FrameElectrodeGeometry.swift; sourceTree = SOURCE_ROOT; };
+		F4F202600002000000000003 /* Horos/Sources/FrameViewer/FrameViewerWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/FrameViewer/FrameViewerWindowController.swift; sourceTree = SOURCE_ROOT; };
+		F4F202600002000000000004 /* Horos/Sources/MetalViewer/MetalViewerSceneSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/MetalViewerSceneSurface.swift; sourceTree = SOURCE_ROOT; };
+		F4F202600002000000000005 /* Horos/Resources/FrameElectrodes */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Horos/Resources/FrameElectrodes; sourceTree = SOURCE_ROOT; };
+		F4F202600002000000000006 /* Horos/Sources/FrameViewer/FramePlanSRStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/FrameViewer/FramePlanSRStore.swift; sourceTree = SOURCE_ROOT; };
+		F4F202600002000000000007 /* Horos/Sources/FrameViewer/LeksellFrameReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/FrameViewer/LeksellFrameReader.swift; sourceTree = SOURCE_ROOT; };
+		F4FACE0F0002000000000001 /* Horos/Sources/MetalViewer/FaceOffSurfaceLandmarks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/FaceOffSurfaceLandmarks.swift; sourceTree = SOURCE_ROOT; };
 		F4QRDBQ000000000000001 /* dcmqrdbq.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = dcmqrdbq.h; sourceTree = "<group>"; };
 		F4QRDBQ000000000000002 /* dcmqrdbq.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = dcmqrdbq.mm; sourceTree = "<group>"; };
-		F4DC37010001000000000002 /* HorosQueryRetrieveServer.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = HorosQueryRetrieveServer.cpp; sourceTree = "<group>"; };
-		F4DC37010001000000000003 /* HorosQueryRetrieveServer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = HorosQueryRetrieveServer.h; sourceTree = "<group>"; };
-		F4DC37010001000000000004 /* HorosDICOMStoreValidation.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = HorosDICOMStoreValidation.h; sourceTree = "<group>"; };
-		F4B700000002000000000001 /* Horos/Sources/MetalViewer/HorosPhoneVolumeExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Horos/Sources/MetalViewer/HorosPhoneVolumeExporter.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1985,29 +1978,6 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-        B4A120260003000000000001 /* Image Processing */ = {
-            isa = PBXGroup;
-            children = (
-                B4A120260002000000000001 /* MRIBrainVolume.swift */,
-                B4A120260002000000000002 /* MRIBrainExtractor.swift */,
-                B4A120260002000000000003 /* MRIBrainDICOMLoader.swift */,
-            );
-            name = "Image Processing";
-            sourceTree = "<group>";
-        };
-        F4F202600003000000000001 /* Frame Viewer */ = {
-            isa = PBXGroup;
-            children = (
-                F4F202600002000000000001 /* FramePlan.swift */,
-                F4F202600002000000000002 /* FrameElectrodeGeometry.swift */,
-                F4F202600002000000000003 /* FrameViewerWindowController.swift */,
-                F4F202600002000000000005 /* FrameElectrodes */,
-                F4F202600002000000000006 /* FramePlanSRStore.swift */,
-                F4F202600002000000000007 /* LeksellFrameReader.swift */,
-            );
-            name = "Frame Viewer";
-            sourceTree = "<group>";
-        };
 		1058C7A0FEA54F0111CA2CBB /* Linked Frameworks */ = {
 			isa = PBXGroup;
 			children = (
@@ -2155,7 +2125,7 @@
 				714943D014D3008B008BCC08 /* NSHost+N2.h */,
 				714943D114D3008B008BCC08 /* NSHost+N2.mm */,
 			);
-			name = "Networking";
+			name = Networking;
 			sourceTree = "<group>";
 		};
 		59526F3F1281AE0B0016F6C0 /* Dicom */ = {
@@ -2375,19 +2345,19 @@
 		7E0B3A08067525FD00908593 /* DICOM Compatibility */ = {
 			isa = PBXGroup;
 			children = (
-				CE79D9860FD84C350043DD73 /* DCMAbstractSyntaxUID.h */,
+				CE79D9860FD84C350043DD73 /* Horos/Sources/DCMAbstractSyntaxUID.h */,
 				CE79D9870FD84C350043DD73 /* DCMAbstractSyntaxUID.mm */,
 				7E0B3A16067526A600908593 /* DCMAttributeTag.h */,
 				7E0B3A17067526A600908593 /* DCMAttributeTag.m */,
-				BFEB76370677FDA700F242F3 /* DCMTagDictionary.h */,
+				BFEB76370677FDA700F242F3 /* Horos/Sources/DCMTagDictionary.h */,
 				BFEB76380677FDA700F242F3 /* DCMTagDictionary.mm */,
-				BFEB76390677FDA700F242F3 /* DCMTagForNameDictionary.h */,
+				BFEB76390677FDA700F242F3 /* Horos/Sources/DCMTagForNameDictionary.h */,
 				BFEB763A0677FDA700F242F3 /* DCMTagForNameDictionary.m */,
-				BF3BB37E067808D5004F6E91 /* DCMTransferSyntax.h */,
+				BF3BB37E067808D5004F6E91 /* Horos/Sources/DCMTransferSyntax.h */,
 				BF3BB37F067808D5004F6E91 /* DCMTransferSyntax.mm */,
-				BF61E58C06A5BB9E001C0B29 /* DCMCalendarDate.h */,
+				BF61E58C06A5BB9E001C0B29 /* Horos/Sources/DCMCalendarDate.h */,
 				BF61E58D06A5BB9E001C0B29 /* DCMCalendarDate.mm */,
-				BFEB763C0677FDA700F242F3 /* DCMTagDictionaryCompatibility.json */,
+				BFEB763C0677FDA700F242F3 /* Horos/Resources/DCMTagDictionaryCompatibility.json */,
 			);
 			name = "DICOM Compatibility";
 			sourceTree = "<group>";
@@ -2525,7 +2495,7 @@
 				4F8A1A791302C6E100A022D9 /* Geometry & Layout */,
 				F4D2D0010004000000000002 /* Scripting */,
 			);
-			name = "Nitrogen";
+			name = Nitrogen;
 			path = Nitrogen/Sources;
 			sourceTree = "<group>";
 		};
@@ -3081,6 +3051,16 @@
 			name = "Legacy ROI Compatibility";
 			sourceTree = "<group>";
 		};
+		B4A120260003000000000001 /* Image Processing */ = {
+			isa = PBXGroup;
+			children = (
+				B4A120260002000000000001 /* Horos/Sources/ImageProcessing/MRIBrainVolume.swift */,
+				B4A120260002000000000002 /* Horos/Sources/ImageProcessing/MRIBrainExtractor.swift */,
+				B4A120260002000000000003 /* Horos/Sources/ImageProcessing/MRIBrainDICOMLoader.swift */,
+			);
+			name = "Image Processing";
+			sourceTree = "<group>";
+		};
 		BF348573095126B700B05AD2 /* Sending */ = {
 			isa = PBXGroup;
 			children = (
@@ -3133,15 +3113,6 @@
 			name = "Database Preview";
 			sourceTree = "<group>";
 		};
-		F4D2D0010003000000000001 /* Reports */ = {
-			isa = PBXGroup;
-			children = (
-				F4D1C0A10002000000000003 /* StructuredReportSupport.h */,
-				F4D1C0A10002000000000002 /* StructuredReportSupport.m */,
-			);
-			name = Reports;
-			sourceTree = "<group>";
-		};
 		BFD4BFEF06F2A96900EC9A90 /* Cursors */ = {
 			isa = PBXGroup;
 			children = (
@@ -3180,8 +3151,8 @@
 		CE9DD29A086B35740058DD2A /* CoreData */ = {
 			isa = PBXGroup;
 			children = (
-				F4D1C0DE0012000000000001 /* DICOMImportMetadataParser.swift */,
-				F4D1C0DE0012000000000002 /* SwiftDICOMImportMetadata.swift */,
+				F4D1C0DE0012000000000001 /* Horos/Sources/DICOMImportMetadataParser.swift */,
+				F4D1C0DE0012000000000002 /* Horos/Sources/SwiftDICOMImportMetadata.swift */,
 				59E52B3512C109B80094E668 /* DicomDatabase.h */,
 				59E52B3612C109B80094E668 /* DicomDatabase.mm */,
 				59C447C814516FF500D71580 /* DicomDatabase+Clean.h */,
@@ -3376,10 +3347,10 @@
 			children = (
 				F4A100000002000000000001 /* Horos/Sources/MetalViewer/MetalViewerLauncher.swift */,
 				F4A10000000200000000000C /* Horos/Sources/MetalViewer/Metal3DViewerLauncher.swift */,
-                F4F202600003000000000001 /* Frame Viewer */,
-                B4A120260003000000000001 /* Image Processing */,
-                B4A120260002000000000004 /* MetalBrainVolume.swift */,
-                F4F202600002000000000004 /* MetalViewerSceneSurface.swift */,
+				F4F202600003000000000001 /* Frame Viewer */,
+				B4A120260003000000000001 /* Image Processing */,
+				B4A120260002000000000004 /* Horos/Sources/MetalViewer/MetalBrainVolume.swift */,
+				F4F202600002000000000004 /* Horos/Sources/MetalViewer/MetalViewerSceneSurface.swift */,
 				F4A100000002000000000010 /* Horos/Sources/MetalViewer/Metal3DVolumeRenderer.swift */,
 				F4A100000002000000000013 /* Horos/Sources/MetalViewer/Metal3DHistogramPanelController.swift */,
 				F4A100000002000000000012 /* Horos/Sources/MetalViewer/Metal3DHistogramView.swift */,
@@ -3387,13 +3358,13 @@
 				F4A10000000200000000000F /* Horos/Sources/MetalViewer/Metal3DVolumeView.swift */,
 				F4A10000000200000000000E /* Horos/Sources/MetalViewer/Metal3DViewerToolbarController.swift */,
 				F4A10000000200000000000D /* Horos/Sources/MetalViewer/Metal3DViewerWindowController.swift */,
-				F4FACE0F0002000000000001 /* FaceOffSurfaceLandmarks.swift */,
+				F4FACE0F0002000000000001 /* Horos/Sources/MetalViewer/FaceOffSurfaceLandmarks.swift */,
 				F4A100000002000000000008 /* Horos/Sources/MetalViewer/MetalViewerModels.swift */,
 				F4B700000002000000000001 /* Horos/Sources/MetalViewer/HorosPhoneVolumeExporter.swift */,
 				F4B200000002000000000001 /* Horos/Sources/MetalViewer/MetalStudyROI.swift */,
-				F4B200000002000000000010 /* MetalSegmentationApprovalStore.swift */,
-				F4B200000002000000000011 /* MetalStudyROIContourSeed.swift */,
-				F4B200000002000000000012 /* MetalStudyROIContourControls.swift */,
+				F4B200000002000000000010 /* Horos/Sources/MetalViewer/MetalSegmentationApprovalStore.swift */,
+				F4B200000002000000000011 /* Horos/Sources/MetalViewer/MetalStudyROIContourSeed.swift */,
+				F4B200000002000000000012 /* Horos/Sources/MetalViewer/MetalStudyROIContourControls.swift */,
 				F4B200000002000000000002 /* Horos/Sources/MetalViewer/MetalStudyROISegBridge.mm */,
 				F4B200000002000000000003 /* Horos/Sources/MetalViewer/MetalStudyROISegBridge.h */,
 				F4D1C0DE0002000000000001 /* Horos/Sources/MetalViewer/SwiftDICOMReader.swift */,
@@ -3404,14 +3375,14 @@
 				F4A100000002000000000003 /* Horos/Sources/MetalViewer/MetalImageView.swift */,
 				F4A100000002000000000014 /* Horos/Sources/MetalViewer/MetalPreviewImageView.swift */,
 				F4A100000002000000000004 /* Horos/Sources/MetalViewer/MetalViewerRenderer.swift */,
-				C0DE26091000000000000012 /* MetalPipelineCache.swift */,
-				C0DE2609120000000000000A /* MetalPerformanceTrace.swift */,
-				C0DE26091200000000000002 /* HorosBonjourBrowser.swift */,
-				C0DE26091200000000000004 /* HorosBonjourAdvertisement.swift */,
-				C0DE26091200000000000006 /* HorosBonjourService.swift */,
-				C0DE26091200000000000008 /* HorosDatabaseTransport.swift */,
-				C0DE26091600000000000002 /* HorosDatabaseServer.swift */,
-				C0DE26091000000000000022 /* MetalViewerCachePolicy.swift */,
+				C0DE26091000000000000012 /* Horos/Sources/MetalViewer/MetalPipelineCache.swift */,
+				C0DE2609120000000000000A /* Horos/Sources/MetalViewer/MetalPerformanceTrace.swift */,
+				C0DE26091200000000000002 /* Horos/Sources/HorosBonjourBrowser.swift */,
+				C0DE26091200000000000004 /* Horos/Sources/HorosBonjourAdvertisement.swift */,
+				C0DE26091200000000000006 /* Horos/Sources/HorosBonjourService.swift */,
+				C0DE26091200000000000008 /* Horos/Sources/HorosDatabaseTransport.swift */,
+				C0DE26091600000000000002 /* Horos/Sources/HorosDatabaseServer.swift */,
+				C0DE26091000000000000022 /* Horos/Sources/MetalViewer/MetalViewerCachePolicy.swift */,
 				F4A100000002000000000005 /* Horos/Sources/MetalViewer/MetalShaders.metal */,
 				F4A100000002000000000016 /* Horos/Sources/MetalViewer/Metal3DSurfaceExtractor.mm */,
 				F4A100000002000000000017 /* Horos/Sources/MetalViewer/Metal3DSurfaceExtractor.h */,
@@ -3430,6 +3401,15 @@
 				F4CDA0020000000000000002 /* HorosDataStore.swift */,
 			);
 			path = Persistence;
+			sourceTree = "<group>";
+		};
+		F4D2D0010003000000000001 /* Reports */ = {
+			isa = PBXGroup;
+			children = (
+				F4D1C0A10002000000000003 /* StructuredReportSupport.h */,
+				F4D1C0A10002000000000002 /* StructuredReportSupport.m */,
+			);
+			name = Reports;
 			sourceTree = "<group>";
 		};
 		F4D2D0010004000000000001 /* Database & Preferences */ = {
@@ -3453,7 +3433,20 @@
 				596D30B81439BABD004EE9EC /* NSAppleScript+N2.h */,
 				596D30B91439BABD004EE9EC /* NSAppleScript+N2.mm */,
 			);
-			name = "Scripting";
+			name = Scripting;
+			sourceTree = "<group>";
+		};
+		F4F202600003000000000001 /* Frame Viewer */ = {
+			isa = PBXGroup;
+			children = (
+				F4F202600002000000000001 /* Horos/Sources/FrameViewer/FramePlan.swift */,
+				F4F202600002000000000002 /* Horos/Sources/FrameViewer/FrameElectrodeGeometry.swift */,
+				F4F202600002000000000003 /* Horos/Sources/FrameViewer/FrameViewerWindowController.swift */,
+				F4F202600002000000000005 /* Horos/Resources/FrameElectrodes */,
+				F4F202600002000000000006 /* Horos/Sources/FrameViewer/FramePlanSRStore.swift */,
+				F4F202600002000000000007 /* Horos/Sources/FrameViewer/LeksellFrameReader.swift */,
+			);
+			name = "Frame Viewer";
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -3463,11 +3456,11 @@
 			isa = PBXHeadersBuildPhase;
 			files = (
 				7E0B3A5F0675273C00908593 /* DCMAttributeTag.h in Headers */,
-				BFEB763D0677FDA700F242F3 /* DCMTagDictionary.h in Headers */,
-				BFEB763F0677FDA700F242F3 /* DCMTagForNameDictionary.h in Headers */,
-				BF3BB380067808D5004F6E91 /* DCMTransferSyntax.h in Headers */,
-				BF61E58E06A5BB9E001C0B29 /* DCMCalendarDate.h in Headers */,
-				CE8D05CE0FD851F400165DDE /* DCMAbstractSyntaxUID.h in Headers */,
+				BFEB763D0677FDA700F242F3 /* Horos/Sources/DCMTagDictionary.h in Headers */,
+				BFEB763F0677FDA700F242F3 /* Horos/Sources/DCMTagForNameDictionary.h in Headers */,
+				BF3BB380067808D5004F6E91 /* Horos/Sources/DCMTransferSyntax.h in Headers */,
+				BF61E58E06A5BB9E001C0B29 /* Horos/Sources/DCMCalendarDate.h in Headers */,
+				CE8D05CE0FD851F400165DDE /* Horos/Sources/DCMAbstractSyntaxUID.h in Headers */,
 				AB28B8D005B79D1000A9906C /* MyOutlineView.h in Headers */,
 				AB28B8E105B79D1E00A9906C /* XMLController.h in Headers */,
 				AB28B8E605B79D2100A9906C /* DicomData.h in Headers */,
@@ -3734,7 +3727,7 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
 				LastTestingUpgradeCheck = 0730;
-				LastUpgradeCheck = 2700;
+				LastUpgradeCheck = 2720;
 				ORGANIZATIONNAME = "The Horos Project";
 				TargetAttributes = {
 					71A522F72021AB220065793A = {
@@ -3792,7 +3785,7 @@
 		AB28B42B05B7921E00A9906C /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
-				CE1C4EF30FDA6F5300185561 /* DCMTagDictionaryCompatibility.json in Resources */,
+				CE1C4EF30FDA6F5300185561 /* Horos/Resources/DCMTagDictionaryCompatibility.json in Resources */,
 				5F200F8024292385003EC23E /* dciodvfy in Resources */,
 				A61F7200000000000000000B /* dciodvfy.LICENSE.txt in Resources */,
 				5FCC11EF2423D0220039EE8F /* dcmdump in Resources */,
@@ -3805,7 +3798,7 @@
 				71AD674D1FC4248100A1E2F8 /* HotGreen.plist in Resources */,
 				998B52E41AE0893D00D317CF /* Horos.icns in Resources */,
 				59C0DE0219E4A11C00A42447 /* Assets.xcassets in Resources */,
-                F4F202600001000000000005 /* FrameElectrodes in Resources */,
+				F4F202600001000000000005 /* Horos/Resources/FrameElectrodes in Resources */,
 				ABBB64AD063587B200D9531F /* 2DBlending.tif in Resources */,
 				ABBB64AE063587B200D9531F /* 3D.tif in Resources */,
 				ABBB64B2063587B200D9531F /* Axial.tif in Resources */,
@@ -4387,8 +4380,8 @@
 				BF3BB381067808D5004F6E91 /* DCMTransferSyntax.mm in Sources */,
 				BF61E58F06A5BB9E001C0B29 /* DCMCalendarDate.mm in Sources */,
 				CE79D9890FD84C350043DD73 /* DCMAbstractSyntaxUID.mm in Sources */,
-				F4D1C0DE0011000000000001 /* DICOMImportMetadataParser.swift in Sources */,
-				F4D1C0DE0011000000000002 /* SwiftDICOMImportMetadata.swift in Sources */,
+				F4D1C0DE0011000000000001 /* Horos/Sources/DICOMImportMetadataParser.swift in Sources */,
+				F4D1C0DE0011000000000002 /* Horos/Sources/SwiftDICOMImportMetadata.swift in Sources */,
 				F4A100000001000000000015 /* Horos/Sources/HorosSettingsWindowController.swift in Sources */,
 				F4A100000001000000000020 /* Horos/Sources/HorosDatabaseNetworkSettings.swift in Sources */,
 				F4CDA0010000000000000001 /* HorosDataModels.swift in Sources */,
@@ -4401,16 +4394,16 @@
 				F4E709230001000000000003 /* ClinicAlbumOCR.swift in Sources */,
 				F4A100000001000000000001 /* Horos/Sources/MetalViewer/MetalViewerLauncher.swift in Sources */,
 				F4A10000000100000000000C /* Horos/Sources/MetalViewer/Metal3DViewerLauncher.swift in Sources */,
-                F4F202600001000000000001 /* FramePlan.swift in Sources */,
-                F4F202600001000000000002 /* FrameElectrodeGeometry.swift in Sources */,
-                F4F202600001000000000003 /* FrameViewerWindowController.swift in Sources */,
-                F4F202600001000000000006 /* FramePlanSRStore.swift in Sources */,
-                F4F202600001000000000007 /* LeksellFrameReader.swift in Sources */,
-                F4F202600001000000000004 /* MetalViewerSceneSurface.swift in Sources */,
-                B4A120260001000000000001 /* MRIBrainVolume.swift in Sources */,
-                B4A120260001000000000002 /* MRIBrainExtractor.swift in Sources */,
-                B4A120260001000000000003 /* MRIBrainDICOMLoader.swift in Sources */,
-                B4A120260001000000000004 /* MetalBrainVolume.swift in Sources */,
+				F4F202600001000000000001 /* Horos/Sources/FrameViewer/FramePlan.swift in Sources */,
+				F4F202600001000000000002 /* Horos/Sources/FrameViewer/FrameElectrodeGeometry.swift in Sources */,
+				F4F202600001000000000003 /* Horos/Sources/FrameViewer/FrameViewerWindowController.swift in Sources */,
+				F4F202600001000000000006 /* Horos/Sources/FrameViewer/FramePlanSRStore.swift in Sources */,
+				F4F202600001000000000007 /* Horos/Sources/FrameViewer/LeksellFrameReader.swift in Sources */,
+				F4F202600001000000000004 /* Horos/Sources/MetalViewer/MetalViewerSceneSurface.swift in Sources */,
+				B4A120260001000000000001 /* Horos/Sources/ImageProcessing/MRIBrainVolume.swift in Sources */,
+				B4A120260001000000000002 /* Horos/Sources/ImageProcessing/MRIBrainExtractor.swift in Sources */,
+				B4A120260001000000000003 /* Horos/Sources/ImageProcessing/MRIBrainDICOMLoader.swift in Sources */,
+				B4A120260001000000000004 /* Horos/Sources/MetalViewer/MetalBrainVolume.swift in Sources */,
 				F4A100000001000000000010 /* Horos/Sources/MetalViewer/Metal3DVolumeRenderer.swift in Sources */,
 				F4A100000001000000000013 /* Horos/Sources/MetalViewer/Metal3DHistogramPanelController.swift in Sources */,
 				F4A100000001000000000012 /* Horos/Sources/MetalViewer/Metal3DHistogramView.swift in Sources */,
@@ -4418,13 +4411,13 @@
 				F4A10000000100000000000F /* Horos/Sources/MetalViewer/Metal3DVolumeView.swift in Sources */,
 				F4A10000000100000000000E /* Horos/Sources/MetalViewer/Metal3DViewerToolbarController.swift in Sources */,
 				F4A10000000100000000000D /* Horos/Sources/MetalViewer/Metal3DViewerWindowController.swift in Sources */,
-				F4FACE0F0001000000000001 /* FaceOffSurfaceLandmarks.swift in Sources */,
+				F4FACE0F0001000000000001 /* Horos/Sources/MetalViewer/FaceOffSurfaceLandmarks.swift in Sources */,
 				F4A100000001000000000008 /* Horos/Sources/MetalViewer/MetalViewerModels.swift in Sources */,
 				F4B700000001000000000001 /* Horos/Sources/MetalViewer/HorosPhoneVolumeExporter.swift in Sources */,
 				F4B200000001000000000001 /* Horos/Sources/MetalViewer/MetalStudyROI.swift in Sources */,
-				F4B200000001000000000010 /* MetalSegmentationApprovalStore.swift in Sources */,
-				F4B200000001000000000011 /* MetalStudyROIContourSeed.swift in Sources */,
-				F4B200000001000000000012 /* MetalStudyROIContourControls.swift in Sources */,
+				F4B200000001000000000010 /* Horos/Sources/MetalViewer/MetalSegmentationApprovalStore.swift in Sources */,
+				F4B200000001000000000011 /* Horos/Sources/MetalViewer/MetalStudyROIContourSeed.swift in Sources */,
+				F4B200000001000000000012 /* Horos/Sources/MetalViewer/MetalStudyROIContourControls.swift in Sources */,
 				F4B200000001000000000002 /* Horos/Sources/MetalViewer/MetalStudyROISegBridge.mm in Sources */,
 				F4D1C0DE0001000000000001 /* Horos/Sources/MetalViewer/SwiftDICOMReader.swift in Sources */,
 				F4A100000001000000000009 /* Horos/Sources/MetalViewer/MetalViewerPaneView.swift in Sources */,
@@ -4434,14 +4427,14 @@
 				F4A100000001000000000003 /* Horos/Sources/MetalViewer/MetalImageView.swift in Sources */,
 				F4A100000001000000000014 /* Horos/Sources/MetalViewer/MetalPreviewImageView.swift in Sources */,
 				F4A100000001000000000004 /* Horos/Sources/MetalViewer/MetalViewerRenderer.swift in Sources */,
-				C0DE26091000000000000011 /* MetalPipelineCache.swift in Sources */,
-				C0DE26091200000000000009 /* MetalPerformanceTrace.swift in Sources */,
-				C0DE26091200000000000001 /* HorosBonjourBrowser.swift in Sources */,
-				C0DE26091200000000000003 /* HorosBonjourAdvertisement.swift in Sources */,
-				C0DE26091200000000000005 /* HorosBonjourService.swift in Sources */,
-				C0DE26091200000000000007 /* HorosDatabaseTransport.swift in Sources */,
-				C0DE26091600000000000001 /* HorosDatabaseServer.swift in Sources */,
-				C0DE26091000000000000021 /* MetalViewerCachePolicy.swift in Sources */,
+				C0DE26091000000000000011 /* Horos/Sources/MetalViewer/MetalPipelineCache.swift in Sources */,
+				C0DE26091200000000000009 /* Horos/Sources/MetalViewer/MetalPerformanceTrace.swift in Sources */,
+				C0DE26091200000000000001 /* Horos/Sources/HorosBonjourBrowser.swift in Sources */,
+				C0DE26091200000000000003 /* Horos/Sources/HorosBonjourAdvertisement.swift in Sources */,
+				C0DE26091200000000000005 /* Horos/Sources/HorosBonjourService.swift in Sources */,
+				C0DE26091200000000000007 /* Horos/Sources/HorosDatabaseTransport.swift in Sources */,
+				C0DE26091600000000000001 /* Horos/Sources/HorosDatabaseServer.swift in Sources */,
+				C0DE26091000000000000021 /* Horos/Sources/MetalViewer/MetalViewerCachePolicy.swift in Sources */,
 				F4A100000001000000000005 /* Horos/Sources/MetalViewer/MetalShaders.metal in Sources */,
 				F4A100000001000000000016 /* Horos/Sources/MetalViewer/Metal3DSurfaceExtractor.mm in Sources */,
 				F4A100000001000000000018 /* Horos/Sources/MetalViewer/MetalTumourSeedSRBridge.mm in Sources */,
@@ -4703,11 +4696,6 @@
 			isa = PBXTargetDependency;
 			target = 71A522F72021AB220065793A /* GDCM */;
 			targetProxy = 71A523042021B6D50065793A /* PBXContainerItemProxy */;
-		};
-		71A5230B2021C8A80065793A /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = 71A522F72021AB220065793A /* GDCM */;
-			targetProxy = 71A5230A2021C8A80065793A /* PBXContainerItemProxy */;
 		};
 		71A523212021D2BF0065793A /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -5150,22 +5138,12 @@
 					"-lGDCM",
 					"$(CONFIGURATION_TEMP_DIR)/OpenJPEG.build/Install/lib/libopenjp2.a",
 				);
+				OTHER_SWIFT_FLAGS = "$(inherited) -Xfrontend -disable-autolink-framework -Xfrontend SwiftUICore -Xfrontend -disable-autolink-framework -Xfrontend OpenGL";
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_PREFIX).horos";
 				PRODUCT_NAME = Horos;
 				RUNTIME_EXCEPTION_DISABLE_LIBRARY_VALIDATION = YES;
 				SKIP_INSTALL = NO;
 				SWIFT_OBJC_BRIDGING_HEADER = "Horos/Horos-Bridging-Header.h";
-				OTHER_SWIFT_FLAGS = (
-					"$(inherited)",
-					"-Xfrontend",
-					"-disable-autolink-framework",
-					"-Xfrontend",
-					SwiftUICore,
-					"-Xfrontend",
-					"-disable-autolink-framework",
-					"-Xfrontend",
-					OpenGL,
-				);
 				SWIFT_VERSION = 5.0;
 				SYSTEM_HEADER_SEARCH_PATHS = (
 					$CONFIGURATION_TEMP_DIR/DCMTK.build/Install/include,
@@ -5397,23 +5375,13 @@
 					"-lGDCM",
 					"$(CONFIGURATION_TEMP_DIR)/OpenJPEG.build/Install/lib/libopenjp2.a",
 				);
+				OTHER_SWIFT_FLAGS = "$(inherited) -Xfrontend -disable-autolink-framework -Xfrontend SwiftUICore -Xfrontend -disable-autolink-framework -Xfrontend OpenGL";
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_PREFIX).horos";
 				PRODUCT_NAME = Horos;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				RUNTIME_EXCEPTION_DISABLE_LIBRARY_VALIDATION = YES;
 				SKIP_INSTALL = NO;
 				SWIFT_OBJC_BRIDGING_HEADER = "Horos/Horos-Bridging-Header.h";
-				OTHER_SWIFT_FLAGS = (
-					"$(inherited)",
-					"-Xfrontend",
-					"-disable-autolink-framework",
-					"-Xfrontend",
-					SwiftUICore,
-					"-Xfrontend",
-					"-disable-autolink-framework",
-					"-Xfrontend",
-					OpenGL,
-				);
 				SWIFT_VERSION = 5.0;
 				SYSTEM_HEADER_SEARCH_PATHS = (
 					$CONFIGURATION_TEMP_DIR/DCMTK.build/Install/include,

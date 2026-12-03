@@ -20,6 +20,9 @@ BLOCK = declaration("private func blockMatchingInitialGuess(\n"
 DIRECTIONAL = declaration("private func directionalMetricValue(")
 BATCH = declaration("private func primaryMetricValues(")
 SUPPORT = declaration("private func registrationSupportMetricValues(")
+SUPPORT_PREPARE = declaration("private func prepareRegistrationSupportBatch(")
+SUPPORT_ENCODE = declaration("private func encodeRegistrationSupportBatch(")
+SUPPORT_READ = declaration("private func readRegistrationSupportBatch(")
 PASSES = (BLOCK, DIRECTIONAL, BATCH, SUPPORT)
 
 
@@ -71,9 +74,10 @@ class Metal4RegistrationTests(unittest.TestCase):
         for body in (BLOCK, DIRECTIONAL):
             self.assertEqual(body.count("gpu.setUniforms(uniforms)"), 1)
             self.assertNotIn("gpu.setCandidateCount", body)
-        for body in (BATCH, SUPPORT):
+        for body in (BATCH, SUPPORT_ENCODE):
             self.assertEqual(body.count("gpu.setCandidateCount(candidateCount)"), 1)
             self.assertNotIn("gpu.setUniforms", body)  # Array uniforms must not alias the inline buffer.
+        for body in (BATCH, SUPPORT_PREPARE):
             self.assertIn("job.uniformBuffer(", body)
 
     def test_each_submission_registers_fresh_completion_options(self):
@@ -121,31 +125,36 @@ class Metal4RegistrationTests(unittest.TestCase):
     def test_every_pass_checks_completion_before_reading_cpu_results(self):
         for body, operation, result in ((BLOCK, "blockMatch", "let results ="),
                                         (DIRECTIONAL, "directional", "let histogram ="),
-                                        (BATCH, "batch", "let histogram ="),
-                                        (SUPPORT, "support", "let histogram =")):
+                                        (BATCH, "batch", "let histogram =")):
             with self.subTest(operation=operation):
                 self.assertEqual(body.count("job.performCompute("), 1)
-                self.assertIn(f'operation: "registration.{operation}"', body)
+                self.assertIn(f'"registration.{operation}"', body)
                 self.assert_order(body, "MetalPerformanceTrace.begin()", "memset(",
                                   "job.performCompute(", "guard completed, job.isCancelled == false", result)
                 self.assertNotRegex(body, r"encoder\.(?:setBytes|setBuffer|setTexture)\(|waitUntilCompleted|\.commit\(")
         self.assertIn("return .greatestFiniteMagnitude", DIRECTIONAL)
         self.assertIn("return Array(repeating: .greatestFiniteMagnitude, count: states.count)", BATCH)
         self.assertIn("return pairs.map { _ in Array(repeating: nil, count: states.count) }", SUPPORT)
+        self.assert_order(SUPPORT, "prepareRegistrationSupportBatch(", "job.performCompute(",
+                          "guard completed, job.isCancelled == false", "batch.completed = true",
+                          "return readRegistrationSupportBatch(")
+        self.assert_order(SUPPORT_PREPARE, "MetalPerformanceTrace.begin()", "memset(",
+                          "return PreparedRegistrationSupportBatch(")
+        self.assert_order(SUPPORT_READ, "guard batch.completed, job.isCancelled == false", "let histogram =")
 
     def test_dispatch_sizes_and_per_candidate_tile_padding(self):
         self.assertIn("pipeline: registrationBlockMatchingPipelineState", BLOCK)
         self.assertIn("threadsPerGrid: MTLSize(width: blockGrid.x, height: blockGrid.y, depth: blockGrid.z)", BLOCK)
         self.assertIn("threadsPerThreadgroup: MTLSize(width: 4, height: 4, depth: 2)", BLOCK)
         self.assertIn("pipeline: registrationPipelineState", DIRECTIONAL)
-        for body in (DIRECTIONAL, BATCH, SUPPORT):
+        for body in (DIRECTIONAL, BATCH, SUPPORT_ENCODE):
             self.assertIn("MTLSize(width: 8, height: 8, depth: 4)", body)
             self.assertIn("dispatchThreadgroups(threadgroupsPerGrid: threadgroups, threadsPerThreadgroup: threadsPerGroup)", body)
         self.assertIn("private let registrationCandidateTileSize = 4", SOURCE)
-        for body in (BATCH, SUPPORT):
-            self.assertIn("pipeline: registrationBatchPipelineState", body)
-            self.assertIn("let candidateCount = UInt32(states.count)", body)
-            self.assertIn("states.count + registrationCandidateTileSize - 1", body)
+        for body in (BATCH, SUPPORT_ENCODE):
+            self.assertIn("registrationBatchPipelineState", body)
+            self.assertIn("let candidateCount = UInt32(", body)
+            self.assertIn("+ registrationCandidateTileSize - 1", body)
             self.assertIn(".z + threadsPerGroup.depth - 1) / threadsPerGroup.depth)", body)
             self.assertIn("* candidateTileCount", body)
 
@@ -158,9 +167,9 @@ class Metal4RegistrationTests(unittest.TestCase):
                           "gpu.setBuffer(histogramBuffer, offset: histogramPassLength, index: 1)")
         self.assertIn("job.uniformBuffer(uniforms, slot: 0)", BATCH)
         self.assertIn("job.uniformBuffer(reverseUniforms, slot: 1)", BATCH)
-        self.assertIn("job.uniformBuffer(uniforms, slot: pairIndex)", SUPPORT)
-        self.assertIn("gpu.setBuffer(uniformBuffers[pairIndex], index: 0)", SUPPORT)
-        self.assertIn("offset: pairIndex * histogramPassEntryCount * MemoryLayout<UInt32>.stride", SUPPORT)
+        self.assertIn("job.uniformBuffer(uniforms, slot: pairIndex + 2)", SUPPORT_PREPARE)
+        self.assertIn("gpu.setBuffer(batch.uniformBuffers[pairIndex], index: 0)", SUPPORT_ENCODE)
+        self.assertIn("offset: pairIndex * histogramPassEntryCount * MemoryLayout<UInt32>.stride", SUPPORT_ENCODE)
         for body in (BATCH, SUPPORT):
             self.assertEqual(body.count("job.performCompute("), 1)
             self.assertNotRegex(body, r"barrier|\.commit\(")  # These passes have no producer/consumer dependency.
@@ -178,6 +187,7 @@ class Metal4RegistrationTests(unittest.TestCase):
                        "private enum BlockMatchingMetric", "private struct RigidTransformState",
                        "private struct RegistrationSupportMetricPair"):
             harness += declaration(marker) + "\n"
+        harness += declaration("private final class PreparedRegistrationSupportBatch") + "\n"
         harness += source_declaration("struct MetalViewerWindowLevel:", models) + "\n"
         harness += """
 private struct VolumeLevel {
@@ -207,7 +217,7 @@ private final class RegistrationHarness {
         for marker in ("voxelSpacing", "normalizedRegistrationSamplingStride", "registrationSampleGridSize",
                        "registrationSamplingOptions", "registrationVoxelCount", "mindMetricComponents"):
             harness += declaration(f"private func {marker}(") + "\n"
-        harness += "\n".join(PASSES) + "\n}"
+        harness += "\n".join(PASSES + (SUPPORT_PREPARE, SUPPORT_ENCODE, SUPPORT_READ)) + "\n}"
         with tempfile.TemporaryDirectory(prefix="horos-registration-api-") as directory:
             path = Path(directory) / "Check.swift"
             path.write_text(harness)

@@ -1142,6 +1142,76 @@ level-dependent and invalid-overlap objectives; full-level traversal, sparse/den
 continuation, iteration exhaustion and cancellation are covered. Clinical NMI/MIND
 alignment and end-to-end speed still require testing in the normal app build.
 
+### Profiled registration submission and display overhead
+
+The December 3, 2026 M1 Ultra investigation sampled the running app for 90 seconds
+and inspected its existing `REGPERF` and `METALPERF` messages. Xcode's Metal
+validation and capture interposer were active. Registration workers spent much
+of their sampled time waiting for GPU completion; CPU NMI scoring was not the
+largest elapsed-time component. The latest cumulative per-submission means were:
+
+| Operation | Primary batch (1,800 samples) | Support batch (1,560 samples) |
+| --- | --- | --- |
+| GPU execution | 2.796 ms | 0.685 ms |
+| Submission to GPU start | 0.317 ms | 0.280 ms |
+| GPU end to observed completion | 0.300 ms | 0.274 ms |
+| CPU scoring | 0.362 ms | 0.355 ms |
+
+These are mixed-pyramid-level means since launch, not whole-registration times,
+GPU utilization counters, or a measured speedup. Keep validation/capture settings
+and cold/warm preparation consistent when comparing machines or versions.
+
+When supporting series contribute to a candidate's score, primary and support
+dispatches now share one compute submission and completion wait. Support-only
+seed evaluation retains its standalone path. Preparation, encoding, and readback
+are shared between both paths. Primary histograms and support histograms have
+separate job-owned buffers; primary uniforms retain slots 0/1, and support
+uniforms start at slot 2. Completion and cancellation guard every readback, and
+all resources remain resident and retained until the submitted work completes.
+Preparation failures retain the existing missing-support-vote behavior.
+
+The shaders, texture interpolation, histogram bins/counts, double-precision NMI
+formula, MIND accumulation, overlap rules, weighting order, sampling, optimizer
+candidates, and iteration/convergence limits are unchanged. Single-candidate
+unidirectional evaluation still uses its original shader. The optimization
+removes a host round trip and allows independent dispatches to be queued
+together; it does not guarantee that every GPU unit is occupied.
+
+Registration progress previously invalidated the full image even when the
+displayed transform was identical. Those updates now refresh status text only.
+Exact translation/rotation changes, start/stop transitions, and every final
+result still publish a full image update. There is no motion tolerance or
+timing-based throttling, and all optimizer evaluations still run.
+
+With the existing logging option enabled, every completed run now emits one
+`REGPERF result` line with optimization wall time, the objective score, and the
+translation/rotation parameters. Combined submissions use `registration.combined`
+GPU/queue/wait timings; primary and support CPU scoring remain separately timed.
+The result time excludes earlier image preparation and final main-thread display
+publication, as does the existing optimization-total measurement. No identifiers
+or file paths are logged.
+
+Source-contract/dispatch-model tests and Swift syntax parsing pass. The CPU NMI
+scorer and all registration shaders remain unchanged; no GPU float approximation
+of NMI has been introduced.
+
+After the user rebuilt normally, three 1 ms stack-sampled registrations took
+6,304.8, 6,675.9, and 6,358.5 ms. Their 25-stage search traces exactly matched the
+corresponding baseline traces: iterations, evaluation counts, reported score
+gains, translation/rotation movements, and stop reasons were identical. The
+sampler materially perturbed performance and these are not valid speed comparisons.
+
+With stack sampling stopped, a subsequent timing-only run took 2,405.0 ms and
+reported objective score 1.180808425, with 2,283 metric evaluations. Earlier
+baseline stage sums ranged from 2,741.6 to 4,261.4 ms; the first recorded baseline
+optimization total was 2,758.747 ms. Both versions ran with Xcode Metal validation
+and capture enabled. This is encouraging but not a controlled speedup estimate:
+sampling coverage and warm state differ, and previous registration transforms
+may contribute supplemental starting guesses. Final transform/anatomical accuracy
+and broader single/multi-series, NMI/MIND, and cancellation workflows still need
+verification. Use timing-only runs for elapsed-time comparisons; collect stacks
+separately to identify where time is spent.
+
 ### Timing and remaining sequence
 
 Optional timing now covers cold pipeline compilation, database preview drawing,

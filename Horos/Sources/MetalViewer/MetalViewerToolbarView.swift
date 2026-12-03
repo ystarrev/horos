@@ -34,6 +34,7 @@ final class MetalViewerToolbarView: NSView {
     enum ROICommand {
         case select(UUID)
         case newSphere
+        case newContour
         case createSEGFromLegacyBrush
         case addAnchor
         case deleteAnchor
@@ -261,6 +262,7 @@ final class MetalViewerToolbarView: NSView {
 
         roiPopup.menu?.addItem(.separator())
         addItem(NSLocalizedString("New Spherical ROI…", comment: ""), command: .newSphere)
+        addItem(NSLocalizedString("New Contour + Depth ROI", comment: ""), command: .newContour)
         addItem(
             NSLocalizedString("Create SEG from Legacy Brush ROI", comment: ""),
             command: .createSEGFromLegacyBrush,
@@ -293,7 +295,7 @@ final class MetalViewerToolbarView: NSView {
         switch editingMode {
         case .translate:
             finishEditingTitle = NSLocalizedString("Finish Adjusting ROI", comment: "")
-        case .createSphere:
+        case .createSphere, .createContour:
             finishEditingTitle = NSLocalizedString("Cancel New ROI", comment: "")
         case .inactive:
             finishEditingTitle = NSLocalizedString("Finish ROI Editing", comment: "")
@@ -309,8 +311,8 @@ final class MetalViewerToolbarView: NSView {
         addItem(NSLocalizedString("ROI Color…", comment: ""), command: .color, enabled: store.selectedROI != nil)
         addItem(NSLocalizedString("Delete ROI", comment: ""), command: .delete, enabled: store.selectedROI != nil)
         roiPopup.menu?.addItem(.separator())
-        addItem(NSLocalizedString("Undo ROI Edit", comment: ""), command: .undo, enabled: store.canUndo)
-        addItem(NSLocalizedString("Redo ROI Edit", comment: ""), command: .redo, enabled: store.canRedo)
+        addItem(NSLocalizedString("Undo ROI Edit", comment: ""), command: .undo, enabled: store.canUndo && editingMode != .createContour)
+        addItem(NSLocalizedString("Redo ROI Edit", comment: ""), command: .redo, enabled: store.canRedo && editingMode != .createContour)
 
         roiPopup.menu?.addItem(.separator())
         let trainingStatus = NSMenuItem(title: trainingApprovalStatus, action: nil, keyEquivalent: "")

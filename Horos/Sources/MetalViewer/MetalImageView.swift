@@ -335,6 +335,16 @@ final class MetalImageView: MTKView {
     private var activeStudyROIGesture: StudyROIGesture = .none
     private var studyROIContourCache: StudyROIContourCache?
     private var studyROIRefinementPreview: StudyROIRefinementPreview?
+    private var contourDraft: MetalStudyROIContourDraft?
+    private var contourPreviewROI: MetalStudyROI?
+    private var contourPreviewCache: StudyROIContourCache?
+    private let contourControls = MetalStudyROIContourControls(frame: .zero)
+    private var contourROIGeneration = 0
+    private var isBuildingContourROI = false
+    private var isCommittingContourROI = false
+    private var contourROICancellation: MetalStudyROIConstructionCancellation?
+    private var contourROIError: String?
+    private static let contourROIBuildQueue = DispatchQueue(label: "org.horosproject.horos.roi-contour-seed", qos: .userInitiated)
 
     private struct StudyROIRefinementPreview {
         let requestIdentifier: UUID
@@ -353,11 +363,15 @@ final class MetalImageView: MTKView {
     private enum StudyROIGesture {
         case none
         case sphere(identifier: UUID, center: SIMD3<Double>)
+        case contourStroke(slice: MetalMPRROISliceGeometry, points: [SIMD3<Double>])
+        case contourDepth(slice: MetalMPRROISliceGeometry, start: Double, limit: ContourDepthLimit)
         case translating(identifier: UUID, start: SIMD3<Double>, hasMoved: Bool)
         case pendingAnchorPlacement(identifier: UUID)
         case movingAnchor(identifier: UUID, anchorIndex: Int, hasMoved: Bool)
         case deletingAnchor(identifier: UUID, anchorIndex: Int)
     }
+
+    private enum ContourDepthLimit { case lower, upper, range }
 
     private struct StudyROIContourCache {
         let storeRevision: Int
@@ -723,6 +737,7 @@ final class MetalImageView: MTKView {
     var tumourSeedPlacementHandler: ((MetalViewerTumourSeedPlacement) -> Void)?
     var tumourSeedDeletionHandler: ((String) -> Void)?
     var studyROIEditingModeDidChange: ((MetalStudyROIEditingMode) -> Void)?
+    var studyROIMessageHandler: ((String) -> Void)?
     var mprRotationDidChange: ((simd_quatf) -> Void)?
     var measurementsDidChange: (([MetalViewerMeasurementOverlay]) -> Void)?
     var mouseToolAssignments = MetalViewerMouseToolAssignments() {
@@ -768,6 +783,23 @@ final class MetalImageView: MTKView {
         mprPreviewOverlayView.frame = bounds
         mprPreviewOverlayView.autoresizingMask = [.width, .height]
         addSubview(mprPreviewOverlayView)
+        addSubview(contourControls, positioned: .above, relativeTo: mprPreviewOverlayView)
+        contourControls.depthDidChange = { [weak self] depth in
+            guard let self, var draft = self.contourDraft, !self.isCommittingContourROI,
+                  abs(draft.depth - depth) > 0.01 else { return }
+            draft.setDepth(depth)
+            self.contourDraft = draft
+            self.requestContourROI()
+        }
+        contourControls.roundingDidChange = { [weak self] rounded in
+            guard let self, var draft = self.contourDraft, !self.isCommittingContourROI else { return }
+            draft.roundEnds = rounded
+            self.contourDraft = draft
+            self.requestContourROI()
+        }
+        contourControls.createHandler = { [weak self] in self?.createContourROI() }
+        contourControls.cancelHandler = { [weak self] in self?.setStudyROIEditingMode(.inactive) }
+        contourControls.removeHandler = { [weak self] in self?.removeLastContour() }
         reloadLegacyROIs(for: pixList)
 
         renderer.stateDidChange = { [weak self] state in
@@ -989,6 +1021,7 @@ final class MetalImageView: MTKView {
 
     override func layout() {
         super.layout()
+        contourControls.frame = CGRect(x: 12, y: 12, width: max(0, min(320, bounds.width - 24)), height: 108)
         if let roiWindowBounds, roiWindowBounds != bounds { cancelROIWindowSelection() }
         mprPreviewOverlayView.needsDisplay = true
         mprPreviewOverlayView.window?.invalidateCursorRects(for: mprPreviewOverlayView)
@@ -1002,6 +1035,16 @@ final class MetalImageView: MTKView {
         frameOfReferenceUID: String,
         currentToCanonicalTransform: simd_float4x4? = matrix_identity_float4x4
     ) {
+        let nextTransform = currentToCanonicalTransform ?? matrix_identity_float4x4
+        let transformChanged = studyROICurrentToCanonicalTransform.columns.0 != nextTransform.columns.0
+            || studyROICurrentToCanonicalTransform.columns.1 != nextTransform.columns.1
+            || studyROICurrentToCanonicalTransform.columns.2 != nextTransform.columns.2
+            || studyROICurrentToCanonicalTransform.columns.3 != nextTransform.columns.3
+        if studyROIEditingMode == .createContour,
+           studyROIStore !== store || studyROISourceSeriesIdentifier != sourceSeriesIdentifier
+            || transformChanged {
+            setStudyROIEditingMode(.inactive)
+        }
         if studyROIStore !== store { studyROIRefinementPreview = nil }
         studyROIStore = store
         studyROISourceSeriesIdentifier = sourceSeriesIdentifier
@@ -1022,6 +1065,16 @@ final class MetalImageView: MTKView {
 
     func setStudyROIEditingMode(_ mode: MetalStudyROIEditingMode) {
         guard studyROIEditingMode != mode else { return }
+        contourROIGeneration &+= 1
+        contourROICancellation?.cancel()
+        contourROICancellation = nil
+        contourDraft = nil
+        contourPreviewROI = nil
+        contourPreviewCache = nil
+        isBuildingContourROI = false
+        isCommittingContourROI = false
+        contourROIError = nil
+        updateContourControls()
         if case .translating = activeStudyROIGesture {
             studyROIStore?.cancelTranslatingROI()
         }
@@ -1113,11 +1166,18 @@ final class MetalImageView: MTKView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { cancelROIWindowSelection() }
+        if window == nil {
+            cancelROIWindowSelection()
+            if studyROIEditingMode == .createContour { setStudyROIEditingMode(.inactive) }
+        }
         window?.makeFirstResponder(self)
     }
 
     override func scrollWheel(with event: NSEvent) {
+        if case .contourStroke = activeStudyROIGesture { return }
+        if case .contourDepth = activeStudyROIGesture { return }
+        if isCommittingContourROI { return }
+        if studyROIEditingMode == .createContour, !event.momentumPhase.isEmpty { return }
         guard !consumeROIWindowScrollEvent(event) else { return }
         interactionEventHandler?()
         let point = convert(event.locationInWindow, from: nil)
@@ -1177,6 +1237,9 @@ final class MetalImageView: MTKView {
     }
 
     override func magnify(with event: NSEvent) {
+        if case .contourStroke = activeStudyROIGesture { return }
+        if case .contourDepth = activeStudyROIGesture { return }
+        if isCommittingContourROI { return }
         guard !isSelectingROIWindow, !roiWindowOwnsMouseGesture else { return }
         interactionEventHandler?()
         activateHandler?()
@@ -2007,12 +2070,30 @@ final class MetalImageView: MTKView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if event.keyCode != 53 {
+            if case .contourStroke = activeStudyROIGesture { return }
+            if case .contourDepth = activeStudyROIGesture { return }
+            if isCommittingContourROI { return }
+        }
+        if studyROIEditingMode == .createContour, event.keyCode == 36 || event.keyCode == 76 {
+            createContourROI()
+            return
+        }
+        if studyROIEditingMode == .createContour, event.keyCode == 51 || event.keyCode == 117 {
+            removeLastContour()
+            return
+        }
         if isSelectingROIWindow {
             if event.keyCode == 53 { cancelROIWindowSelection() }
             return
         }
         if event.keyCode == 53 {
             switch activeStudyROIGesture {
+            case .contourStroke, .contourDepth:
+                activeStudyROIGesture = .none
+                setStudyROIEditingMode(.inactive)
+                refreshStudyROIOverlay()
+                return
             case .sphere:
                 studyROIStore?.cancelProvisionalSphere()
                 activeStudyROIGesture = .none
@@ -2133,6 +2214,7 @@ final class MetalImageView: MTKView {
     }
 
     func setDisplayMode(_ mode: MetalViewerDisplayMode) {
+        if mode != .mpr3D, studyROIEditingMode == .createContour { setStudyROIEditingMode(.inactive) }
         activeMPRPanAxis = nil
         renderer.setDisplayMode(mode)
         mouseAnnotationState = nil
@@ -2156,6 +2238,25 @@ final class MetalImageView: MTKView {
         guard renderer.displayMode == .mpr3D,
               studyROIProjectionAvailable,
               let store = studyROIStore else { return false }
+
+        if studyROIEditingMode == .createContour {
+            guard permitsSphereCreation else { return false }
+            guard !isCommittingContourROI else { return true }
+            guard let slice = studyROISliceGeometries().first(where: { $0.imageRect.contains(point) }) else { return true }
+            let world = slice.worldPoint(horizontal: Double((point.x - slice.imageRect.minX) / slice.imageRect.width),
+                                         vertical: Double((point.y - slice.imageRect.minY) / slice.imageRect.height))
+            if let draft = contourDraft, slice.planeRawValue != draft.reference.plane {
+                let limit = contourDepthLimit(at: point, slice: slice) ?? .range
+                activeStudyROIGesture = .contourDepth(slice: slice, start: draft.offset(at: world), limit: limit)
+                MetalViewerMouseToolArtwork.openCenterCrosshairCursor.set()
+                return true
+            }
+            activeStudyROIGesture = .contourStroke(slice: slice, points: [world])
+            contourROIError = nil
+            MetalViewerMouseToolArtwork.outlinePenCursor.set()
+            refreshStudyROIOverlay()
+            return true
+        }
 
         if studyROIEditingMode == .createSphere {
             guard permitsSphereCreation else { return false }
@@ -2226,7 +2327,20 @@ final class MetalImageView: MTKView {
     }
 
     private func dragStudyROIInteraction(to point: CGPoint) -> Bool {
+        if studyROIEditingMode == .createContour, activeMouseButton == .left,
+           case .none = activeStudyROIGesture { return true }
         switch activeStudyROIGesture {
+        case let .contourStroke(slice, points):
+            guard slice.imageRect.contains(point), points.count < 4096 else { return true }
+            let world = slice.worldPoint(horizontal: Double((point.x - slice.imageRect.minX) / slice.imageRect.width),
+                                         vertical: Double((point.y - slice.imageRect.minY) / slice.imageRect.height))
+            if let last = points.last, simd_distance(last, world) < 0.15 { return true }
+            activeStudyROIGesture = .contourStroke(slice: slice, points: points + [world])
+            refreshStudyROIOverlay()
+            return true
+        case let .contourDepth(slice, start, limit):
+            updateContourDepth(to: point, slice: slice, start: start, limit: limit)
+            return true
         case .none:
             return false
         case let .sphere(identifier, center):
@@ -2264,7 +2378,37 @@ final class MetalImageView: MTKView {
     }
 
     private func endStudyROIInteraction(at point: CGPoint) -> Bool {
+        if studyROIEditingMode == .createContour, activeMouseButton == .left,
+           case .none = activeStudyROIGesture { return true }
         switch activeStudyROIGesture {
+        case let .contourStroke(slice, points):
+            activeStudyROIGesture = .none
+            do {
+                var completed = points
+                if slice.imageRect.contains(point) {
+                    completed.append(slice.worldPoint(horizontal: Double((point.x - slice.imageRect.minX) / slice.imageRect.width),
+                                                       vertical: Double((point.y - slice.imageRect.minY) / slice.imageRect.height)))
+                }
+                let outline = try MetalStudyROIContourOutline(slice: slice, worldPoints: completed)
+                if var draft = contourDraft {
+                    try draft.add(outline)
+                    contourDraft = draft
+                } else {
+                    contourDraft = MetalStudyROIContourDraft(outline: outline)
+                }
+                requestContourROI()
+            } catch {
+                contourROIError = error.localizedDescription
+                studyROIMessageHandler?(error.localizedDescription)
+                NSSound.beep()
+            }
+            refreshStudyROIOverlay()
+            return true
+        case let .contourDepth(slice, start, limit):
+            updateContourDepth(to: point, slice: slice, start: start, limit: limit)
+            activeStudyROIGesture = .none
+            updateContourControls()
+            return true
         case .none:
             return false
         case let .sphere(identifier, center):
@@ -2286,7 +2430,10 @@ final class MetalImageView: MTKView {
             return true
         case let .pendingAnchorPlacement(identifier):
             if let anchor = studyROICanonicalWorldPoint(at: point) {
-                studyROIStore?.addAnchor(anchor, to: identifier)
+                if studyROIStore?.addAnchor(anchor, to: identifier) == nil {
+                    studyROIMessageHandler?(NSLocalizedString("That anchor could not form a stable surface. The ROI has not been changed.", comment: ""))
+                    NSSound.beep()
+                }
             }
             activeStudyROIGesture = .none
             refreshStudyROIOverlay()
@@ -2315,6 +2462,154 @@ final class MetalImageView: MTKView {
             Float(displayed.x), Float(displayed.y), Float(displayed.z), 1
         )
         return SIMD3<Double>(Double(transformed.x), Double(transformed.y), Double(transformed.z))
+    }
+
+    private func updateContourControls() {
+        let idle: Bool
+        if case .none = activeStudyROIGesture { idle = true } else { idle = false }
+        contourControls.update(draft: contourDraft, busy: isBuildingContourROI,
+                               locked: isCommittingContourROI, canCreate: idle && contourDraft != nil)
+    }
+
+    private func removeLastContour() {
+        guard var draft = contourDraft, !isCommittingContourROI else { return }
+        draft.removeLast()
+        if draft.sections.isEmpty {
+            contourROICancellation?.cancel()
+            contourROIGeneration &+= 1
+            contourROICancellation = nil
+            contourDraft = nil
+            contourPreviewROI = nil
+            contourPreviewCache = nil
+            contourROIError = nil
+            isBuildingContourROI = false
+            updateContourControls()
+            refreshStudyROIOverlay()
+        } else {
+            contourDraft = draft
+            requestContourROI()
+        }
+    }
+
+    private func createContourROI() {
+        guard studyROIEditingMode == .createContour, contourDraft != nil, !isCommittingContourROI,
+              case .none = activeStudyROIGesture else { return }
+        requestContourROI(commit: true)
+    }
+
+    private func requestContourROI(commit: Bool = false) {
+        guard let store = studyROIStore, let draft = contourDraft,
+              !draft.sections.isEmpty, !isCommittingContourROI else { return }
+        contourROICancellation?.cancel()
+        contourROIGeneration &+= 1
+        let generation = contourROIGeneration
+        let cancellation = MetalStudyROIConstructionCancellation()
+        contourROICancellation = cancellation
+        isBuildingContourROI = true
+        isCommittingContourROI = commit
+        contourROIError = nil
+        contourPreviewROI = nil
+        contourPreviewCache = nil
+        updateContourControls()
+        refreshStudyROIOverlay()
+        let sourceSeries = studyROISourceSeriesIdentifier
+        let sourceStudy = studyROISourceStudyIdentifier
+        let frameUID = studyROIFrameOfReferenceUID
+        Self.contourROIBuildQueue.asyncAfter(deadline: .now() + (commit ? 0 : 0.08)) { [weak self, weak store] in
+            guard !cancellation.isCancelled else { return }
+            let result = Swift.Result {
+                try MetalStudyROIContourSeed.build(draft, preview: !commit, isCancelled: { cancellation.isCancelled })
+            }
+            DispatchQueue.main.async { [weak self, weak store] in
+                guard let self, let store, self.window != nil,
+                      self.studyROIEditingMode == .createContour, self.contourROIGeneration == generation,
+                      self.studyROIStore === store, self.studyROISourceSeriesIdentifier == sourceSeries else { return }
+                self.isBuildingContourROI = false
+                self.isCommittingContourROI = false
+                self.contourROICancellation = nil
+                switch result {
+                case let .success(shape):
+                    if commit {
+                        let palette: [NSColor] = [.systemYellow, .systemPink, .systemTeal, .systemOrange, .systemPurple]
+                        store.createContourROI(shape,
+                            name: String(format: NSLocalizedString("ROI %d", comment: ""),
+                                         store.rois.filter { $0.studyInstanceUID == sourceStudy }.count + 1),
+                            studyInstanceUID: sourceStudy, frameOfReferenceUID: frameUID,
+                            sourceSeriesIdentifier: sourceSeries, color: palette[store.rois.count % palette.count])
+                        self.setStudyROIEditingMode(.inactive)
+                    } else {
+                        self.contourPreviewROI = MetalStudyROI(contourSeed: shape, name: "",
+                            studyInstanceUID: sourceStudy, frameOfReferenceUID: frameUID,
+                            sourceSeriesIdentifier: sourceSeries, color: .systemYellow)
+                        self.contourPreviewCache = nil
+                    }
+                case let .failure(error):
+                    self.contourROIError = commit ? error.localizedDescription
+                        : NSLocalizedString("Preview unavailable at this resolution.", comment: "")
+                    if commit { self.studyROIMessageHandler?(error.localizedDescription); NSSound.beep() }
+                }
+                self.updateContourControls()
+                self.refreshStudyROIOverlay()
+            }
+        }
+    }
+
+    private func updateContourDepth(to point: CGPoint, slice: MetalMPRROISliceGeometry,
+                                    start: Double, limit: ContourDepthLimit) {
+        guard var draft = contourDraft else { return }
+        let world = slice.worldPoint(horizontal: Double((point.x - slice.imageRect.minX) / slice.imageRect.width),
+                                     vertical: Double((point.y - slice.imageRect.minY) / slice.imageRect.height))
+        let z = draft.offset(at: world)
+        switch limit {
+        case .lower: draft.setRange(lower: min(z, draft.upperDepth - 1), upper: draft.upperDepth)
+        case .upper: draft.setRange(lower: draft.lowerDepth, upper: max(z, draft.lowerDepth + 1))
+        case .range:
+            guard abs(z - start) >= 0.1 else { return }
+            draft.setRange(lower: min(start, z), upper: max(start, z))
+        }
+        guard let previous = contourDraft,
+              abs(previous.lowerDepth - draft.lowerDepth) > 0.01 || abs(previous.upperDepth - draft.upperDepth) > 0.01 else { return }
+        contourDraft = draft
+        requestContourROI()
+    }
+
+    private func contourDepthLine(at level: Double, slice: MetalMPRROISliceGeometry) -> (CGPoint, CGPoint)? {
+        guard let draft = contourDraft, slice.planeRawValue != draft.reference.plane else { return nil }
+        let corners = [slice.topLeftWorld, slice.topRightWorld, slice.bottomRightWorld, slice.bottomLeftWorld]
+        let positions = [CGPoint(x: slice.imageRect.minX, y: slice.imageRect.minY),
+                         CGPoint(x: slice.imageRect.maxX, y: slice.imageRect.minY),
+                         CGPoint(x: slice.imageRect.maxX, y: slice.imageRect.maxY),
+                         CGPoint(x: slice.imageRect.minX, y: slice.imageRect.maxY)]
+        let depths = corners.map { draft.offset(at: $0) - level }
+        guard (depths.max() ?? 0) - (depths.min() ?? 0) > 1e-8 else { return nil }
+        var intersections: [CGPoint] = []
+        func append(_ p: CGPoint) {
+            if intersections.allSatisfy({ hypot($0.x - p.x, $0.y - p.y) > 0.1 }) { intersections.append(p) }
+        }
+        for edge in 0..<4 {
+            let next = (edge + 1) % 4, a = depths[edge], b = depths[next]
+            if abs(a) < 1e-8 { append(positions[edge]) }
+            if (a < 0) != (b < 0), abs(a - b) > 1e-10 {
+                let t = CGFloat(a / (a - b))
+                append(CGPoint(x: positions[edge].x + (positions[next].x - positions[edge].x) * t,
+                               y: positions[edge].y + (positions[next].y - positions[edge].y) * t))
+            }
+        }
+        guard intersections.count >= 2 else { return nil }
+        return (intersections[0], intersections[1])
+    }
+
+    private func contourDepthLimit(at point: CGPoint, slice: MetalMPRROISliceGeometry) -> ContourDepthLimit? {
+        guard let draft = contourDraft else { return nil }
+        func distance(_ line: (CGPoint, CGPoint)) -> CGFloat {
+            let a = line.0, b = line.1, dx = b.x - a.x, dy = b.y - a.y
+            let t = min(max(((point.x - a.x) * dx + (point.y - a.y) * dy) / max(dx * dx + dy * dy, 1e-12), 0), 1)
+            return hypot(point.x - a.x - t * dx, point.y - a.y - t * dy)
+        }
+        let lower = contourDepthLine(at: draft.lowerDepth, slice: slice).map(distance) ?? .infinity
+        let upper = contourDepthLine(at: draft.upperDepth, slice: slice).map(distance) ?? .infinity
+        guard min(lower, upper) <= 7 else { return nil }
+        return lower <= upper ? .lower : .upper
     }
 
     private func studyROIAnchorHit(at point: CGPoint) -> (anchorIndex: Int, distance: CGFloat)? {
@@ -2687,6 +2982,10 @@ final class MetalImageView: MTKView {
     }
 
     fileprivate func drawStudyROIOverlay() {
+        if studyROIEditingMode == .createContour {
+            drawContourROIOverlay()
+            return
+        }
         guard renderer.displayMode == .mpr3D,
               studyROIProjectionAvailable,
               let store = studyROIStore,
@@ -2766,6 +3065,86 @@ final class MetalImageView: MTKView {
             .backgroundColor: NSColor.black.withAlphaComponent(0.65),
         ]
         NSAttributedString(string: status, attributes: attributes).draw(at: CGPoint(x: 12, y: 56))
+    }
+
+    private func drawContourROIOverlay() {
+        let slices = studyROISliceGeometries()
+        if let roi = contourPreviewROI {
+            let cache: StudyROIContourCache
+            if let existing = contourPreviewCache, existing.slices == slices, existing.roiIdentifier == roi.id {
+                cache = existing
+            } else {
+                cache = StudyROIContourCache(storeRevision: contourROIGeneration, roiIdentifier: roi.id,
+                    slices: slices, segments: slices.flatMap { MetalStudyROIContourBuilder.segments(for: roi, slice: $0) })
+                contourPreviewCache = cache
+            }
+            let path = NSBezierPath()
+            for segment in cache.segments {
+                path.move(to: studyROIOverlayPoint(fromMetalViewPoint: segment.start))
+                path.line(to: studyROIOverlayPoint(fromMetalViewPoint: segment.end))
+            }
+            NSColor.systemYellow.setStroke()
+            path.lineWidth = 1.5
+            path.stroke()
+        }
+        for slice in slices {
+            if contourPreviewROI == nil, let draft = contourDraft {
+                NSColor.systemYellow.setStroke()
+                for outline in draft.sections where outline.plane == slice.planeRawValue {
+                    drawContourROIStroke(outline.worldPoints, slice: slice, closed: true)
+                }
+            }
+            if case let .contourStroke(activeSlice, points) = activeStudyROIGesture,
+               activeSlice.planeRawValue == slice.planeRawValue {
+                NSColor.systemYellow.setStroke()
+                drawContourROIStroke(points, slice: slice, closed: false)
+            }
+            if let draft = contourDraft {
+                for level in [draft.lowerDepth, draft.upperDepth] {
+                    guard let line = contourDepthLine(at: level, slice: slice) else { continue }
+                    let a = studyROIOverlayPoint(fromMetalViewPoint: line.0)
+                    let b = studyROIOverlayPoint(fromMetalViewPoint: line.1)
+                    let path = NSBezierPath()
+                    path.move(to: a); path.line(to: b)
+                    path.lineWidth = 1
+                    path.setLineDash([5, 4], count: 2, phase: 0)
+                    NSColor.systemTeal.setStroke()
+                    path.stroke()
+                    let center = CGPoint(x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5)
+                    NSColor.systemTeal.setFill()
+                    NSBezierPath(rect: CGRect(x: center.x - 3, y: center.y - 3, width: 6, height: 6)).fill()
+                }
+            }
+        }
+        let status = contourROIError ?? (isCommittingContourROI
+            ? NSLocalizedString("Creating ROI...", comment: "") : NSLocalizedString("Contour + Depth", comment: ""))
+        NSAttributedString(string: status, attributes: [
+            .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+            .foregroundColor: NSColor.systemYellow,
+            .backgroundColor: NSColor.black.withAlphaComponent(0.65)
+        ]).draw(in: CGRect(x: 12, y: 56, width: max(0, bounds.width - 24), height: 52))
+    }
+
+    private func drawContourROIStroke(_ points: [SIMD3<Double>], slice: MetalMPRROISliceGeometry, closed: Bool) {
+        guard let first = points.first else { return }
+        let normal = simd_normalize(simd_cross(slice.topRightWorld - slice.topLeftWorld,
+                                              slice.bottomLeftWorld - slice.topLeftWorld))
+        guard abs(simd_dot(first - slice.topLeftWorld, normal)) <= 0.35 else { return }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSBezierPath(rect: mprPreviewOverlayView.convert(slice.imageRect, from: self)).addClip()
+        let path = NSBezierPath()
+        var started = false
+        for point in points {
+            guard let projected = slice.projectedScreenPoint(for: point) else { continue }
+            let screen = studyROIOverlayPoint(fromMetalViewPoint: projected)
+            if started { path.line(to: screen) } else { path.move(to: screen); started = true }
+        }
+        if closed { path.close() }
+        path.lineWidth = 1.5
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        path.stroke()
     }
 
     private func studyROIAnchorDiamond(center: CGPoint, radius: CGFloat) -> NSBezierPath {
@@ -2849,6 +3228,21 @@ final class MetalImageView: MTKView {
            renderer.mprROIWorldPoint(at: point, in: bounds) != nil {
             resetMPRLineCursor()
             NSCursor.openHand.set()
+            return
+        }
+        if renderer.displayMode == .mpr3D,
+           studyROIProjectionAvailable,
+           studyROIEditingMode == .createContour,
+           renderer.mprROIWorldPoint(at: point, in: bounds) != nil {
+            resetMPRLineCursor()
+            if !contourControls.isHidden, contourControls.frame.contains(point) { return }
+            if let draft = contourDraft,
+               let slice = studyROISliceGeometries().first(where: { $0.imageRect.contains(point) }),
+               slice.planeRawValue != draft.reference.plane {
+                MetalViewerMouseToolArtwork.openCenterCrosshairCursor.set()
+            } else {
+                MetalViewerMouseToolArtwork.outlinePenCursor.set()
+            }
             return
         }
         if renderer.displayMode == .mpr3D,

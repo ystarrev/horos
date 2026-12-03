@@ -96,6 +96,7 @@ enum MetalViewerMouseToolArtwork {
     )
 
     static let openCenterCrosshairCursor = makeCursor(symbolName: nil, isPrecision: true)
+    static let outlinePenCursor = makeCursor(symbolName: "pencil.tip", isPrecision: true)
 
     static func image(for tool: MetalViewerMouseTool) -> NSImage {
         images[tool] ?? NSImage(size: NSSize(width: 24, height: 24))

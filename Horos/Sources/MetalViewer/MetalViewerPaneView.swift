@@ -1401,6 +1401,7 @@ final class MetalViewerPaneView: NSView {
     var registrationSupportSelectionProvider: ((MetalViewerSeries, MetalViewerSeries) -> MetalViewerRegistrationSupportSelection?)?
     var registrationTransformDidComplete: ((MetalViewerSeries, MetalViewerSeries, MetalViewerRegistrationWorldTransform) -> Void)?
     var studyROIEditingModeDidChange: ((MetalStudyROIEditingMode) -> Void)?
+    var studyROIMessageHandler: ((String) -> Void)?
     var mprRotationDidChange: ((simd_quatf) -> Void)?
     var patientPointPlacementHandler: ((SIMD3<Double>) -> Void)? {
         didSet { metalView?.patientPointPlacementHandler = patientPointPlacementHandler }
@@ -1724,6 +1725,9 @@ final class MetalViewerPaneView: NSView {
         metalView.studyROIEditingModeDidChange = { [weak self] mode in
             self?.studyROIEditingMode = mode
             self?.studyROIEditingModeDidChange?(mode)
+        }
+        metalView.studyROIMessageHandler = { [weak self] message in
+            self?.studyROIMessageHandler?(message)
         }
         metalView.mprRotationDidChange = { [weak self] rotation in
             self?.mprRotationDidChange?(rotation)

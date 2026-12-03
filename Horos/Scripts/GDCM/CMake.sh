@@ -66,6 +66,8 @@ args+=(-DGDCM_USE_SYSTEM_OPENJPEG=ON)
 args+=(-DCMAKE_IGNORE_PATH="/opt/local/include;/opt/local/lib")
 
 openjpeg_install="$CONFIGURATION_TEMP_DIR/OpenJPEG.build/Install"
+# GDCM uses pkg-config to read the version of the bundled OpenJPEG.
+export PKG_CONFIG_PATH="$openjpeg_install/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 openjpeg_include="$openjpeg_install/include/OpenJPEG"
 if [ ! -d "$openjpeg_include" ]; then
     openjpeg_include="$openjpeg_install/include/openjpeg-2.5"

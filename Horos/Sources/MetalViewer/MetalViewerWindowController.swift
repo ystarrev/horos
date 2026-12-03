@@ -518,6 +518,7 @@ final class MetalViewerWindowController: NSWindowController, NSSplitViewDelegate
         ) { [weak self] _ in
             guard let self else { return }
             self.studyROIRefinementGeneration &+= 1
+            self.setStudyROIEditingMode(.inactive, in: nil)
             self.paneViews.forEach { $0.clearStudyROIRefinementPreview() }
         }
         contentSplitView.delegate = self
@@ -1200,6 +1201,10 @@ final class MetalViewerWindowController: NSWindowController, NSSplitViewDelegate
             guard let self, let pane, self.activePaneView === pane else { return }
             self.studyROIEditingMode = mode
             self.reloadStudyROIMenu()
+        }
+        pane.studyROIMessageHandler = { [weak self, weak pane] message in
+            guard let self, self.activePaneView === pane else { return }
+            self.toolbarView.updateStatus(message)
         }
         pane.mprRotationDidChange = { [weak self, weak pane] rotation in
             guard let self, let pane, self.activePaneView === pane else { return }
@@ -2087,12 +2092,17 @@ final class MetalViewerWindowController: NSWindowController, NSSplitViewDelegate
     }
 
     private func applyROICommand(_ command: MetalViewerToolbarView.ROICommand) {
+        if studyROIEditingMode == .createContour {
+            if case .undo = command { return }
+            if case .redo = command { return }
+            setStudyROIEditingMode(.inactive, in: nil)
+        }
         switch command {
         case let .select(identifier):
             setStudyROIEditingMode(.inactive, in: nil)
             displayedROIIdentifiers.insert(identifier)
             studyROIStore.select(identifier)
-        case .newSphere:
+        case .newSphere, .newContour:
             guard let activePaneView else {
                 NSSound.beep()
                 return
@@ -2104,7 +2114,11 @@ final class MetalViewerWindowController: NSWindowController, NSSplitViewDelegate
                 currentToCanonicalTransform: matrix_identity_float4x4
             )
             toolbarView.selectViewerMode(.mpr3D)
-            setStudyROIEditingMode(.createSphere, in: activePaneView)
+            if case .newContour = command {
+                setStudyROIEditingMode(.createContour, in: activePaneView)
+            } else {
+                setStudyROIEditingMode(.createSphere, in: activePaneView)
+            }
         case .createSEGFromLegacyBrush:
             createSEGFromLegacyBrushROI()
         case .addAnchor:

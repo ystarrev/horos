@@ -651,11 +651,8 @@ private struct MetalStudyROISurfaceMetric: Equatable, Sendable {
         let size = field.dimensions
         let upper = SIMD3<Double>(Double(size.x - 1), Double(size.y - 1), Double(size.z - 1))
         let clipped = simd_min(simd_max(c, .zero), upper)
-        if clipped != c {
-            return 2 * (simd_distance(c, clipped) + 1) * field.spacingMM
-        }
-        let x0 = Int(floor(c.x)), y0 = Int(floor(c.y)), z0 = Int(floor(c.z))
-        let fraction = c - SIMD3<Double>(Double(x0), Double(y0), Double(z0))
+        let x0 = Int(floor(clipped.x)), y0 = Int(floor(clipped.y)), z0 = Int(floor(clipped.z))
+        let fraction = clipped - SIMD3<Double>(Double(x0), Double(y0), Double(z0))
         var value = 0.0
         for z in 0...1 {
             for y in 0...1 {
@@ -669,7 +666,9 @@ private struct MetalStudyROISurfaceMetric: Equatable, Sendable {
                 }
             }
         }
-        return max(value, field.spacingMM * 0.01)
+        // Continue the boundary distance outside the crop instead of resetting
+        // it to one voxel. A reset makes a local edit grow a box at the crop.
+        return max(value, field.spacingMM * 0.01) + 2 * simd_distance(c, clipped) * field.spacingMM
     }
 
     func value(at point: SIMD3<Double>) -> Double {
@@ -684,13 +683,23 @@ private final class MetalStudyROISurfaceMetricCache: @unchecked Sendable {
 
     func metric(for field: MetalStudyROIVoxelField) -> MetalStudyROISurfaceMetric {
         lock.lock()
-        defer { lock.unlock() }
         if let index = entries.firstIndex(where: { $0.field == field }) {
             let metric = entries.remove(at: index)
             entries.append(metric)
+            lock.unlock()
             return metric
         }
+        lock.unlock()
+        // Distance preparation can be large. Do not hold the shared cache lock
+        // while a background seed/refinement is preparing its immutable metric.
         let metric = MetalStudyROISurfaceMetric(field: field)
+        lock.lock()
+        defer { lock.unlock() }
+        if let index = entries.firstIndex(where: { $0.field == field }) {
+            let existing = entries.remove(at: index)
+            entries.append(existing)
+            return existing
+        }
         entries.append(metric)
         if entries.count > 3 { entries.removeFirst() }
         return metric
@@ -703,18 +712,41 @@ private struct MetalStudyROISurfaceFit: Equatable, Sendable {
     let points: [SIMD3<Double>]
     let coefficients: [Double]
     let supportMM: Double
+    let influenceCenters: [SIMD3<Double>]
+    let influenceRadiusMM: Double
+    let maximumCorrectionMM: Double
+    let minimum: SIMD3<Double>
+    let maximum: SIMD3<Double>
 
     static func kernel(_ distance: Double, support: Double) -> Double {
         let q = distance / support
         guard q < 1 else { return 0 }
-        return pow(1 - max(q, 0), 4) * (4 * q + 1)
+        let remainder = 1 - max(q, 0)
+        let squared = remainder * remainder
+        return squared * squared * (4 * q + 1)
     }
 
-    init?(points: [SIMD3<Double>], residuals: [Double], supportMM: Double) {
+    static func influence(at point: SIMD3<Double>, centers: [SIMD3<Double>], radiusMM: Double) -> Double {
+        guard !centers.isEmpty else { return 1 }
+        var uncovered = 1.0
+        for center in centers {
+            let squared = simd_length_squared(point - center)
+            if squared < radiusMM * radiusMM {
+                uncovered *= 1 - kernel(sqrt(squared), support: radiusMM)
+            }
+        }
+        return 1 - uncovered
+    }
+
+    init?(points: [SIMD3<Double>], residuals: [Double], supportMM: Double,
+          influenceCenters: [SIMD3<Double>] = [], influenceRadiusMM: Double = .infinity) {
         let count = points.count
-        guard count > 0, count == residuals.count, supportMM.isFinite, supportMM > 0,
+        guard count > 0, count <= 384, count == residuals.count, supportMM.isFinite, supportMM > 0,
               points.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }),
               residuals.allSatisfy(\.isFinite) else { return nil }
+        let weights = points.map { Self.influence(at: $0, centers: influenceCenters, radiusMM: influenceRadiusMM) }
+        guard weights.allSatisfy({ $0 > 0 }) else { return nil }
+        let targets = zip(residuals, weights).map { residual, weight in residual / weight }
         var lower = Array(repeating: 0.0, count: count * count)
         for row in 0..<count {
             for column in 0...row {
@@ -730,7 +762,7 @@ private struct MetalStudyROISurfaceFit: Equatable, Sendable {
         }
         var forward = Array(repeating: 0.0, count: count)
         for row in 0..<count {
-            var value = residuals[row]
+            var value = targets[row]
             for k in 0..<row { value -= lower[row * count + k] * forward[k] }
             forward[row] = value / lower[row * count + row]
         }
@@ -741,24 +773,35 @@ private struct MetalStudyROISurfaceFit: Equatable, Sendable {
             coefficients[row] = value / lower[row * count + row]
         }
         guard coefficients.allSatisfy(\.isFinite) else { return nil }
-        for row in 0..<count {
-            var value = 0.0
-            for column in 0..<count {
-                value += coefficients[column] * Self.kernel(simd_distance(points[row], points[column]), support: supportMM)
-            }
-            guard abs(value - residuals[row]) <= 1e-5 else { return nil }
-        }
         self.points = points
         self.coefficients = coefficients
         self.supportMM = supportMM
+        self.influenceCenters = influenceCenters
+        self.influenceRadiusMM = influenceRadiusMM
+        maximumCorrectionMM = influenceCenters.isEmpty ? .infinity : (residuals.map(abs).max() ?? 0) * 1.25
+        let boundsPoints = influenceCenters.isEmpty ? points : influenceCenters
+        let padding = SIMD3<Double>(repeating: influenceCenters.isEmpty ? supportMM : influenceRadiusMM)
+        minimum = boundsPoints.reduce(boundsPoints[0]) { simd_min($0, $1) } - padding
+        maximum = boundsPoints.reduce(boundsPoints[0]) { simd_max($0, $1) } + padding
+        for row in 0..<count {
+            guard abs(value(at: points[row]) - residuals[row]) <= 1e-5 else { return nil }
+        }
     }
 
     func value(at point: SIMD3<Double>) -> Double {
+        guard point.x >= minimum.x, point.x <= maximum.x,
+              point.y >= minimum.y, point.y <= maximum.y,
+              point.z >= minimum.z, point.z <= maximum.z else { return 0 }
+        let weight = Self.influence(at: point, centers: influenceCenters, radiusMM: influenceRadiusMM)
+        guard weight > 0 else { return 0 }
         var value = 0.0
         for index in points.indices {
-            value += coefficients[index] * Self.kernel(simd_distance(point, points[index]), support: supportMM)
+            let squared = simd_length_squared(point - points[index])
+            if squared < supportMM * supportMM {
+                value += coefficients[index] * Self.kernel(sqrt(squared), support: supportMM)
+            }
         }
-        return value
+        return min(max(value * weight, -maximumCorrectionMM), maximumCorrectionMM)
     }
 }
 
@@ -820,6 +863,18 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
         voxelField = nil
     }
 
+    init(contourSeed result: MetalStudyROIContourSeed.Result, name: String,
+         studyInstanceUID: String, frameOfReferenceUID: String, sourceSeriesIdentifier: String, color: NSColor) {
+        self.init(name: name, studyInstanceUID: studyInstanceUID, frameOfReferenceUID: frameOfReferenceUID,
+                  sourceSeriesIdentifier: sourceSeriesIdentifier, color: color, center: result.center, radiusMM: result.radiusMM)
+        voxelField = result.field
+        anchors = result.anchors.map(MetalStudyROIPoint.init)
+        anchorKinds = Array(repeating: .automatic, count: anchors.count)
+        anchorBaselinePoints = anchors
+        volumeMM3 = result.volumeMM3
+        rebuildDerivedState()
+    }
+
     var color: NSColor {
         NSColor(
             deviceRed: CGFloat(colorRed),
@@ -873,6 +928,10 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
 
     var anchorSurfaceFitIsValid: Bool {
         !hasAnchorDeformation || kernelSurfaceFit != nil
+    }
+
+    static func prepareSurfaceMetric(for field: MetalStudyROIVoxelField) {
+        _ = MetalStudyROISurfaceMetricCache.shared.metric(for: field)
     }
 
     func anchorKind(at index: Int) -> MetalStudyROIAnchorKind {
@@ -1046,9 +1105,11 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
         if let voxelField {
             let base = 0.5 - (voxelField.probability(at: point) ?? 0)
             guard let fit = kernelSurfaceFit, let metric = kernelSurfaceMetric else { return base }
+            let correction = fit.value(at: point)
+            guard correction != 0 else { return base }
             // Retain probability units for image-guided refinement. Only the
             // scalar value changes; the sample coordinate is never displaced.
-            return min(max(base + fit.value(at: point) / metric.scale(at: point), -0.5), 0.5)
+            return min(max(base + correction / metric.scale(at: point), -0.5), 0.5)
         }
         return simd_distance(point, center.vector) - radiusMM + (kernelSurfaceFit?.value(at: point) ?? 0)
     }
@@ -1075,7 +1136,7 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
     mutating func seedAutomaticBoundaryScaffoldIfNeeded(targetCount: Int = 96) -> Bool {
         normalizeAnchorKinds()
         normalizeAnchorBaselines()
-        guard automaticAnchorCount == 0,
+        guard anchors.isEmpty,
               let voxelField,
               voxelField.isValid,
               targetCount >= 24 else { return false }
@@ -1258,13 +1319,21 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
             }.min() ?? max(radiusMM * 0.25, 4)
         }
         let sortedSeparations = separations.sorted()
-        kernelSpatialSupportMM = max(radiusMM * 1.5, sortedSeparations[sortedSeparations.count / 2] * 3,
-                                     maximumDisplacement * 3 + spacing * 4, 4)
+        let influenceCenters = voxelField == nil ? [] : manualIndices.compactMap { index -> SIMD3<Double>? in
+            simd_distance(anchors[index].vector, anchorBaselinePoints[index].vector) > 1e-6
+                ? anchors[index].vector : nil
+        }
+        let localSupport = max(8, spacing * 8, maximumDisplacement * 3 + spacing * 4)
+        kernelSpatialSupportMM = voxelField == nil
+            ? max(radiusMM * 1.5, sortedSeparations[sortedSeparations.count / 2] * 3,
+                  maximumDisplacement * 3 + spacing * 4, 4)
+            : localSupport
         supportRadiusMM = kernelSpatialSupportMM
         var points: [SIMD3<Double>] = []
         var residuals: [Double] = []
         for (position, index) in manualIndices.enumerated() {
             let anchor = anchors[index].vector
+            let displaced = simd_distance(anchor, anchorBaselinePoints[index].vector) > 1e-6
             let normal = anchorSurfaceNormal(at: index)
                 ?? Self.radialDirection(from: center.vector, to: anchor)
             // Boundary value alone permits a tangential zero/pocket. Fit the
@@ -1273,14 +1342,25 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
             let offset = max(min(spacing * 0.75, separations[position] * 0.2), 0.02)
             for sign in [0.0, -1.0, 1.0] {
                 let point = anchor + normal * (sign * offset)
+                if MetalStudyROISurfaceFit.influence(at: point, centers: influenceCenters, radiusMM: localSupport) == 0 {
+                    continue
+                }
                 let base = kernelSurfaceMetric?.value(at: point)
                     ?? (simd_distance(point, center.vector) - radiusMM)
                 points.append(point)
-                residuals.append(sign * offset - base)
+                if voxelField != nil, !displaced {
+                    // An untouched outline point protects the existing field,
+                    // including its slope. Do not refit all its normal stencils
+                    // to unit distance when the first new handle is added.
+                    residuals.append(0)
+                } else {
+                    residuals.append(sign * offset - base)
+                }
             }
         }
         kernelSurfaceFit = MetalStudyROISurfaceFit(points: points, residuals: residuals,
-                                                  supportMM: kernelSpatialSupportMM)
+                                                  supportMM: kernelSpatialSupportMM,
+                                                  influenceCenters: influenceCenters, influenceRadiusMM: localSupport)
         guard kernelSurfaceFit != nil else { return }
         for index in anchors.indices where anchorKind(at: index) == .automatic {
             anchors[index] = MetalStudyROIPoint(deformedSurfacePoint(fromBaseline: anchorBaselinePoints[index].vector))
@@ -1455,6 +1535,7 @@ struct MetalStudyROISurfaceProjection {
 enum MetalStudyROIEditingMode: Equatable, Sendable {
     case inactive
     case createSphere
+    case createContour
     case translate
 }
 
@@ -1631,6 +1712,21 @@ final class MetalStudyROIStore: @unchecked Sendable {
         notifyChanged(schedulePersistence: false)
     }
 
+    @discardableResult
+    func createContourROI(
+        _ result: MetalStudyROIContourSeed.Result,
+        name: String,
+        studyInstanceUID: String,
+        frameOfReferenceUID: String,
+        sourceSeriesIdentifier: String,
+        color: NSColor
+    ) -> UUID {
+        let roi = MetalStudyROI(contourSeed: result, name: name, studyInstanceUID: studyInstanceUID,
+                               frameOfReferenceUID: frameOfReferenceUID,
+                               sourceSeriesIdentifier: sourceSeriesIdentifier, color: color)
+        return addTransferredROI(roi)
+    }
+
     func finishSphere(identifier: UUID) {
         if let provisionalSphereSnapshot {
             undoStack.append(provisionalSphereSnapshot)
@@ -1696,8 +1792,11 @@ final class MetalStudyROIStore: @unchecked Sendable {
     @discardableResult
     func addAnchor(_ point: SIMD3<Double>, to identifier: UUID) -> Int? {
         guard let index = rois.firstIndex(where: { $0.id == identifier }) else { return nil }
+        var edited = rois[index]
+        let anchorIndex = edited.addAnchor(point)
+        guard edited.anchorSurfaceFitIsValid else { return nil }
         pushUndoState()
-        let anchorIndex = rois[index].addAnchor(point)
+        rois[index] = edited
         scheduleVolumeEstimate(for: identifier)
         notifyChanged(schedulePersistence: true)
         return anchorIndex
@@ -1726,6 +1825,7 @@ final class MetalStudyROIStore: @unchecked Sendable {
         }
         var edited = baseline
         edited.moveAnchor(at: anchorIndex, to: point)
+        guard edited.anchorSurfaceFitIsValid else { return }
         provisionalAnchorEditedROI = edited
         rois[roiIndex] = edited
         notifyChanged(schedulePersistence: false)
@@ -1769,8 +1869,11 @@ final class MetalStudyROIStore: @unchecked Sendable {
     func removeAnchor(at anchorIndex: Int, from identifier: UUID) {
         guard let roiIndex = rois.firstIndex(where: { $0.id == identifier }),
               rois[roiIndex].anchors.indices.contains(anchorIndex) else { return }
+        var edited = rois[roiIndex]
+        edited.removeAnchor(at: anchorIndex)
+        guard edited.anchorSurfaceFitIsValid else { return }
         pushUndoState()
-        rois[roiIndex].removeAnchor(at: anchorIndex)
+        rois[roiIndex] = edited
         scheduleVolumeEstimate(for: identifier)
         notifyChanged(schedulePersistence: true)
     }

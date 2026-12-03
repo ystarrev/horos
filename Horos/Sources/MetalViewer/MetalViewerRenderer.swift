@@ -6012,11 +6012,6 @@ final class MetalViewerRenderer: NSObject, MTKViewDelegate {
             )
             guard job.isCancelled == false else { return }
 
-            MetalPerformanceTrace.registrationResult(
-                since: optimizationStartedAt, metric: result.metric,
-                translationWorld: result.state.translationWorld,
-                rotationRadians: result.state.rotationRadians
-            )
             DispatchQueue.main.async {
                 guard job.isCancelled == false,
                       job.generation == self.registrationGeneration,

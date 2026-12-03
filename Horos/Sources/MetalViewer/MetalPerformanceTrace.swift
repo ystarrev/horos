@@ -39,17 +39,6 @@ enum MetalPerformanceTrace {
               translationMM, rotationDegrees, reason)
     }
 
-    static func registrationResult(
-        since startedAt: CFTimeInterval?, metric: Float,
-        translationWorld: SIMD3<Float>, rotationRadians: SIMD3<Float>
-    ) {
-        guard let startedAt else { return }
-        NSLog("REGPERF result total=%.1fms score=%.9f translationMM=[%.6f,%.6f,%.6f] rotationRadians=[%.6f,%.6f,%.6f]",
-              (CACurrentMediaTime() - startedAt) * 1000, -metric,
-              translationWorld.x, translationWorld.y, translationWorld.z,
-              rotationRadians.x, rotationRadians.y, rotationRadians.z)
-    }
-
     // Attach immediately before submission. No extra command buffers, waits or
     // main-thread work: GPU timestamps are read only after completion.
     static func track(

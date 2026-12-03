@@ -98,12 +98,8 @@ class MetalPerformanceTraceTests(unittest.TestCase):
         self.assertEqual(support.count("job.performCompute("), 1)
         self.assertLess(support.index("guard completed, job.isCancelled == false"),
                         support.index("batch.completed = true"))
-        result = declaration("static func registrationResult(", TRACE)
-        self.assertLess(result.index("guard let startedAt"), result.index("NSLog("))
-        self.assertIn("REGPERF result total=", result)
-        self.assertIn("translationWorld.x", result)
-        self.assertIn("rotationRadians.x", result)
-        self.assertIn("MetalPerformanceTrace.registrationResult(", renderer)
+        self.assertNotIn("registrationResult(", TRACE + renderer)
+        self.assertNotIn("REGPERF result", TRACE)
 
     def test_rendering_and_volume_preparation_are_traced_before_commit(self):
         for filename, operations in (

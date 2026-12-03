@@ -1183,13 +1183,12 @@ Exact translation/rotation changes, start/stop transitions, and every final
 result still publish a full image update. There is no motion tolerance or
 timing-based throttling, and all optimizer evaluations still run.
 
-With the existing logging option enabled, every completed run now emits one
-`REGPERF result` line with optimization wall time, the objective score, and the
-translation/rotation parameters. Combined submissions use `registration.combined`
-GPU/queue/wait timings; primary and support CPU scoring remain separately timed.
-The result time excludes earlier image preparation and final main-thread display
-publication, as does the existing optimization-total measurement. No identifiers
-or file paths are logged.
+The comparison-only per-run timing/transform logger was removed after profiling.
+Existing opt-in Metal tracing remains available for future investigations;
+combined submissions use `registration.combined` GPU/queue/wait timings, and
+primary/support CPU scoring remain separately timed when explicitly enabled.
+Normal execution does not enable these diagnostics. No identifiers or file paths
+are logged.
 
 Source-contract/dispatch-model tests and Swift syntax parsing pass. The CPU NMI
 scorer and all registration shaders remain unchanged; no GPU float approximation

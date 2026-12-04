@@ -103,6 +103,7 @@ extern NSString* const HorosLegacyOsiriXBrushROIPredicateFormat;
 @property BOOL hasPotentiallySlowDataAccess;
 
 -(BOOL)isLocal;
+-(BOOL)isActiveLocalDatabase;
 
 -(DataNodeIdentifier*)dataNodeIdentifier;
 
@@ -170,6 +171,7 @@ extern NSString* const DicomDatabaseLogEntryEntityName;
 -(NSArray*)addFilesDescribedInDictionaries:(NSArray*)dicomFilesArray postNotifications:(BOOL)postNotifications rereadExistingItems:(BOOL)rereadExistingItems generatedByOsiriX:(BOOL)generatedByOsiriX importedFiles: (BOOL) importedFiles returnArray: (BOOL) returnArray;
 
 #pragma mark Incoming
+-(NSDictionary*)storageFileSystemAttributes; // Resolved image-storage volume; nil if unavailable.
 -(BOOL)isFileSystemFreeSizeLimitReached;
 -(BOOL) hasFilesToImport;
 -(NSInteger)importFilesFromIncomingDir;

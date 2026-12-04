@@ -55,6 +55,8 @@
 -(NSRecursiveLock*)cleanLock;
 
 +(void)_syncCleanTimer;
+-(unsigned long long)_cleaningFreeSpaceMBForAttributes:(NSDictionary*)attributes;
+-(NSString*)_storageSpaceWarningDetailsForAttributes:(NSDictionary*)attributes;
 
 @end
 
@@ -340,13 +342,41 @@
 
 static BOOL _showingCleanForFreeSpaceWarning = NO;
 
--(void)_cleanForFreeSpaceWarning {
-    if (!_showingCleanForFreeSpaceWarning) {
-        _showingCleanForFreeSpaceWarning = YES;
-        
-        if( [[NSUserDefaults standardUserDefaults] boolForKey: @"hideListenerError"] == NO) // Server mode
-            HorosBeginAlertSheet(NSLocalizedString(@"Warning", nil), nil, nil, nil, nil, [self retain], @selector(_cleanForFreeSpaceWarningDidEnd:returnCode:contextInfo:), nil, nil, NSLocalizedString(@"Your hard disk is FULL! Major risks of failure! Clean your database!!", nil));
+-(unsigned long long)_cleaningFreeSpaceMBForAttributes:(NSDictionary*)attributes {
+    float requested = [[NSUserDefaults standardUserDefaults] floatForKey:@"AUTOCLEANINGSPACESIZE"];
+    if (requested < 0) {
+        unsigned long long diskSizeMB = [[attributes objectForKey:NSFileSystemSize] unsignedLongLongValue]/1024/1024;
+        return -requested/100*diskSizeMB;
     }
+    return requested;
+}
+
+-(NSString*)_storageSpaceWarningDetailsForAttributes:(NSDictionary*)attributes {
+    NSString *storagePath = self.dataDirPath;
+    NSURL *storageURL = [NSURL fileURLWithPath:storagePath isDirectory:YES];
+    NSString *volumeName = nil;
+    [storageURL getResourceValue:&volumeName forKey:NSURLVolumeNameKey error:NULL];
+    NSString *available = [NSByteCountFormatter stringFromByteCount:[[attributes objectForKey:NSFileSystemFreeSize] longLongValue]
+                                                      countStyle:NSByteCountFormatterCountStyleFile];
+    return [NSString stringWithFormat:NSLocalizedString(@"Database: %@\nVolume: %@\nStorage folder: %@\nAvailable space: %@", nil),
+            self.name.length ? self.name : self.baseDirPath.lastPathComponent,
+            volumeName ?: NSLocalizedString(@"Unknown", nil), storagePath, available];
+}
+
+-(void)_cleanForFreeSpaceWarning {
+    if (!self.isActiveLocalDatabase || _showingCleanForFreeSpaceWarning ||
+        [[NSUserDefaults standardUserDefaults] boolForKey:@"hideListenerError"])
+        return;
+    NSDictionary *attributes = [self storageFileSystemAttributes];
+    if (!attributes) return;
+    unsigned long long freeMB = [[attributes objectForKey:NSFileSystemFreeSize] unsignedLongLongValue]/1024/1024;
+    unsigned long long sizeMB = [[attributes objectForKey:NSFileSystemSize] unsignedLongLongValue]/1024/1024;
+    if (freeMB >= MIN(300ULL, sizeMB/100)) return;
+
+    _showingCleanForFreeSpaceWarning = YES;
+    NSString *message = [NSString stringWithFormat:NSLocalizedString(@"The volume storing this database is almost full. Free space on this volume to continue importing safely.\n\n%@", nil),
+                         [self _storageSpaceWarningDetailsForAttributes:attributes]];
+    HorosBeginAlertSheet(NSLocalizedString(@"Warning - Database Storage", nil), nil, nil, nil, nil, [self retain], @selector(_cleanForFreeSpaceWarningDidEnd:returnCode:contextInfo:), nil, nil, @"%@", message);
 }
 
 -(void)_cleanForFreeSpaceWarningDidEnd:(NSWindow*)sheet returnCode:(int)returnCode contextInfo:(void*)contextInfo {
@@ -355,7 +385,7 @@ static BOOL _showingCleanForFreeSpaceWarning = NO;
 }
 
 -(void)cleanForFreeSpace {
-	if (self.isReadOnly)
+	if (self.isReadOnly || !self.isActiveLocalDatabase)
         return;
     
     [_cleanLock lock];
@@ -368,18 +398,13 @@ static BOOL _showingCleanForFreeSpaceWarning = NO;
         
         if( [NSUserDefaults.standardUserDefaults boolForKey:@"AUTOCLEANINGSPACE"])
 		{
-            NSDictionary* fsattrs = [[NSFileManager defaultManager] attributesOfFileSystemForPath:self.dataBaseDirPath error:NULL];
+            NSDictionary* fsattrs = [self storageFileSystemAttributes];
             if (![fsattrs objectForKey:NSFileSystemSize]) {
-                NSLog(@"Error: database cleaning mechanism couldn't obtain filesystem size information for %@", self.dataBaseDirPath);
+                NSLog(@"Error: database cleaning mechanism couldn't obtain filesystem size information for %@", self.dataDirPath);
                 return;
             }
             
-			float acss = [[NSUserDefaults.standardUserDefaults stringForKey:@"AUTOCLEANINGSPACESIZE"] floatValue];
-			unsigned long long freeMemoryRequested = 0;
-			if (acss < 0) { // Percentages !
-                unsigned long long diskSizeMB = [[fsattrs objectForKey:NSFileSystemSize] unsignedLongLongValue]/1024/1024;
-				freeMemoryRequested = -acss/100*diskSizeMB;
-			} else freeMemoryRequested = acss;
+			unsigned long long freeMemoryRequested = [self _cleaningFreeSpaceMBForAttributes:fsattrs];
 			
 			[self cleanForFreeSpaceMB:freeMemoryRequested];
 		}
@@ -401,6 +426,21 @@ static BOOL _cleanForFreeSpaceLimitSoonReachedDisplayed = NO;
 
 - (void) _cleanForFreeSpaceLimitSoonReachedWarning
 {
+    if (!self.isActiveLocalDatabase || ![[NSUserDefaults standardUserDefaults] boolForKey:@"AUTOCLEANINGSPACE"]) {
+        _cleanForFreeSpaceLimitSoonReachedDisplayed = NO;
+        return;
+    }
+    NSDictionary *attributes = [self storageFileSystemAttributes];
+    if (!attributes) {
+        _cleanForFreeSpaceLimitSoonReachedDisplayed = NO;
+        return;
+    }
+    unsigned long long freeMB = [[attributes objectForKey:NSFileSystemFreeSize] unsignedLongLongValue]/1024/1024;
+    unsigned long long requestedMB = [self _cleaningFreeSpaceMBForAttributes:attributes];
+    if (requestedMB == 0 || freeMB > requestedMB * 1.2) {
+        _cleanForFreeSpaceLimitSoonReachedDisplayed = NO;
+        return;
+    }
     if( _errorCurrentlyDisplayed)
         return;
     
@@ -412,7 +452,8 @@ static BOOL _cleanForFreeSpaceLimitSoonReachedDisplayed = NO;
             
             NSAlert* alert = [[NSAlert new] autorelease];
             [alert setMessageText: NSLocalizedString(@"Warning - Free Space", nil)];
-            [alert setInformativeText: NSLocalizedString( @"Free space limit will be soon reached for your hard disk storing the database. Some studies will be deleted according to the rules specified in Preferences Database window (Database Auto-Cleaning).", nil)];
+            [alert setInformativeText:[NSString stringWithFormat:NSLocalizedString(@"This database's storage volume is near the configured free-space limit. Studies may be deleted according to the Database Auto-Cleaning rules in Settings.\n\n%@", nil),
+                                      [self _storageSpaceWarningDetailsForAttributes:attributes]]];
             [alert setShowsSuppressionButton:YES ];
             [alert addButtonWithTitle: NSLocalizedString( @"OK", nil)];
             [alert addButtonWithTitle: NSLocalizedString( @"See Preferences", nil)];
@@ -433,6 +474,11 @@ static BOOL _cleanForFreeSpaceLimitSoonReachedDisplayed = NO;
 
 - (void) _cleanDisplayWarningAboutTryingToDeleteRecentlyAddedStudy
 {
+    if (!self.isActiveLocalDatabase) return;
+    NSDictionary *attributes = [self storageFileSystemAttributes];
+    if (!attributes) return;
+    unsigned long long freeMB = [[attributes objectForKey:NSFileSystemFreeSize] unsignedLongLongValue]/1024/1024;
+    if (freeMB >= [self _cleaningFreeSpaceMBForAttributes:attributes]) return;
     if( _errorCurrentlyDisplayed)
         return;
     
@@ -440,7 +486,9 @@ static BOOL _cleanForFreeSpaceLimitSoonReachedDisplayed = NO;
     {
         _errorCurrentlyDisplayed = YES;
         
-        NSInteger r = HorosPresentCriticalAlert( NSLocalizedString( @"Warning - Free Space", nil), NSLocalizedString( @"The current auto-cleaning rules cannot find studies to delete. Check the parameters in Preferences Database window (Database Auto-Cleaning), or delete other files from your hard disk.", nil), NSLocalizedString( @"OK", nil), NSLocalizedString( @"See Preferences", nil), nil);
+        NSString *message = [NSString stringWithFormat:NSLocalizedString(@"The current auto-cleaning rules cannot find studies to delete. Check Database Auto-Cleaning in Settings, or free space on this database's storage volume.\n\n%@", nil),
+                             [self _storageSpaceWarningDetailsForAttributes:attributes]];
+        NSInteger r = HorosPresentCriticalAlert(NSLocalizedString(@"Warning - Free Space", nil), @"%@", NSLocalizedString(@"OK", nil), NSLocalizedString(@"See Preferences", nil), nil, message);
         
         if( r == HorosAlertResponseSecondButton)
         {
@@ -453,7 +501,7 @@ static BOOL _cleanForFreeSpaceLimitSoonReachedDisplayed = NO;
 }
 
 -(void)cleanForFreeSpaceMB:(NSInteger)freeMemoryRequested {
-	if (self.isReadOnly)
+	if (self.isReadOnly || !self.isActiveLocalDatabase)
         return;
 
 	[_cleanLock lock];
@@ -462,9 +510,9 @@ static BOOL _cleanForFreeSpaceLimitSoonReachedDisplayed = NO;
     [thread enterOperation];
     
 	@try {
-        NSDictionary* fsattrs = [[NSFileManager defaultManager] attributesOfFileSystemForPath:self.dataBaseDirPath error:NULL];
+        NSDictionary* fsattrs = [self storageFileSystemAttributes];
 		if ([fsattrs objectForKey:NSFileSystemFreeSize] == nil) {
-			NSLog(@"Error: database cleaning mechanism couldn't obtain filesystem space information for %@", self.dataBaseDirPath);
+			NSLog(@"Error: database cleaning mechanism couldn't obtain filesystem space information for %@", self.dataDirPath);
 			return;
 		}
         
@@ -485,7 +533,7 @@ static BOOL _cleanForFreeSpaceLimitSoonReachedDisplayed = NO;
 			return;
 		}
         
-		NSLog(@"Info: cleaning for space (%lld MB available, %lld MB requested)", free, (unsigned long long)freeMemoryRequested);
+		NSLog(@"Info: cleaning for space at %@ (%llu MB available, %llu MB requested)", self.dataDirPath, free, (unsigned long long)freeMemoryRequested);
 		
         unsigned long long initialDelta = freeMemoryRequested - free;
         
@@ -547,6 +595,7 @@ static BOOL _cleanForFreeSpaceLimitSoonReachedDisplayed = NO;
         
         for (NSArray* sd in studiesDates)
         {
+            if (!self.isActiveLocalDatabase) break;
             @autoreleasepool
             {
                 { CGFloat a = initialDelta, b = freeMemoryRequested, f = free; [NSThread currentThread].progress = (a-(b-f))/a; }
@@ -598,7 +647,8 @@ static BOOL _cleanForFreeSpaceLimitSoonReachedDisplayed = NO;
                 
                 // did we free up enough space?
                 
-                NSDictionary* fsattrs = [[NSFileManager defaultManager] attributesOfFileSystemForPath:self.dataBaseDirPath error:NULL];
+                NSDictionary* fsattrs = [self storageFileSystemAttributes];
+                if (!fsattrs) break;
                 free = [[fsattrs objectForKey:NSFileSystemFreeSize] unsignedLongLongValue]/1024/1024;
                 if (free >= freeMemoryRequested) // if so, stop deleting studies
                     break;

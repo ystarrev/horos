@@ -1817,11 +1817,35 @@ NSString* const DicomDatabaseLogEntryEntityName = @"LogEntry";
 
 #pragma mark Lifecycle
 
+-(BOOL)isActiveLocalDatabase {
+    if (!self.isLocal) return NO;
+    DicomDatabase *owner = self.mainDatabase ?: self;
+    @synchronized([DicomDatabase class]) {
+        DicomDatabase *active = DicomDatabase.activeLocalDatabase;
+        return owner == active || [owner.baseDirPath isEqualToString:active.baseDirPath];
+    }
+}
+
+-(NSDictionary*)storageFileSystemAttributes {
+    // DATABASE.noindex may be an alias/symlink onto a different volume from the SQL index.
+    NSString *storagePath = self.dataDirPath;
+    NSError *error = nil;
+    NSDictionary *attributes = storagePath.length
+        ? [NSFileManager.defaultManager attributesOfFileSystemForPath:storagePath error:&error]
+        : nil;
+    if (![[attributes objectForKey:NSFileSystemSize] unsignedLongLongValue] ||
+        ![attributes objectForKey:NSFileSystemFreeSize]) {
+        NSLog(@"Cannot determine database storage capacity at %@: %@", storagePath, error);
+        return nil;
+    }
+    return attributes;
+}
+
 -(BOOL)isFileSystemFreeSizeLimitReached {
     NSTimeInterval currentTime = NSDate.timeIntervalSinceReferenceDate;
     if (currentTime-_timeOfLastIsFileSystemFreeSizeLimitReachedVerification > 20) {
         // refresh _isFileSystemFreeSizeLimitReached
-        NSDictionary* dataBasePathAttrs = [[NSFileManager defaultManager] attributesOfFileSystemForPath:self.dataBaseDirPath error:NULL];
+        NSDictionary* dataBasePathAttrs = [self storageFileSystemAttributes];
         NSNumber* dataBasePathSize = [dataBasePathAttrs objectForKey:NSFileSystemSize];
         NSNumber* dataBasePathFreeSize = [dataBasePathAttrs objectForKey:NSFileSystemFreeSize];
         if (dataBasePathFreeSize && dataBasePathSize) {
@@ -1834,7 +1858,7 @@ NSString* const DicomDatabaseLogEntryEntityName = @"LogEntry";
             _timeOfLastIsFileSystemFreeSizeLimitReachedVerification = currentTime;
             
             if (_isFileSystemFreeSizeLimitReached)
-                NSLog(@"Warning: the volume used to store data for %@ is full, incoming files will be deleted and DICOM transferts will be rejected", self.name);
+                NSLog(@"Warning: database storage at %@ is below the %llu MB free-space safety limit; incoming transfers will be rejected", self.dataDirPath, thresholdMegaBytes);
         } else return YES;
     }
     
@@ -3832,7 +3856,7 @@ static void HorosAddROIReferenceImageToMap(NSMutableDictionary *imagesByReferenc
         if ([self isFileSystemFreeSizeLimitReached]) {
             [self cleanForFreeSpace];
             if ([self isFileSystemFreeSizeLimitReached]) {
-                NSLog(@"WARNING! THE DATABASE DISK IS FULL!!");
+                NSLog(@"Database storage is full or unavailable at %@; importing is paused", self.dataDirPath);
                 return 0;
             }
         }
@@ -4483,9 +4507,16 @@ static void HorosAddROIReferenceImageToMap(NSMutableDictionary *imagesByReferenc
                     [_importFilesFromIncomingDirLock lock];
                     @try {
                         if ([self isFileSystemFreeSizeLimitReached]) {
-                            [NSFileManager.defaultManager removeItemAtPath:self.incomingDirPath error:nil];
+                            BOOL capacityKnown = [self storageFileSystemAttributes] != nil;
+                            NSString *message;
+                            if (capacityKnown) {
+                                [NSFileManager.defaultManager removeItemAtPath:self.incomingDirPath error:nil];
+                                message = [NSString stringWithFormat:NSLocalizedString(@"The database storage at %@ is full. Incoming files are ignored.", nil), self.dataDirPath];
+                            } else {
+                                message = [NSString stringWithFormat:NSLocalizedString(@"Database storage is unavailable at %@. Incoming files have been kept for retry.", nil), self.dataDirPath];
+                            }
                             dispatch_async(dispatch_get_main_queue(), ^{
-                                [[AppController sharedAppController] notificationTitle:NSLocalizedString(@"Warning", nil) description:NSLocalizedString(@"The database volume is full! Incoming files are ignored.", nil) name:@"newfiles"];
+                                [[AppController sharedAppController] notificationTitle:NSLocalizedString(@"Warning", nil) description:message name:@"newfiles"];
                             });
                         }
                     } @finally {

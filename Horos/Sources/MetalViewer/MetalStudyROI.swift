@@ -246,13 +246,24 @@ struct MetalStudyROIVoxelField: Codable, Equatable, Sendable {
     /// branching structures in their entirety.
     func boundaryPoints() -> [SIMD3<Double>] {
         guard isValid else { return [] }
-        let values = [UInt8](probabilities)
+        var result: [SIMD3<Double>] = []
+        result.reserveCapacity(min(dimensions.voxelCount / 4, 100_000))
+        probabilities.withUnsafeBytes { (values: UnsafeRawBufferPointer) in
+            visitBoundaryPoints(values, xRange: 0..<dimensions.x, yRange: 0..<dimensions.y,
+                                zRange: 0..<dimensions.z) { result.append($0) }
+        }
+        return result
+    }
+
+    private func visitBoundaryPoints(
+        _ values: UnsafeRawBufferPointer,
+        xRange: Range<Int>, yRange: Range<Int>, zRange: Range<Int>,
+        visit: (SIMD3<Double>) -> Void
+    ) {
         let width = dimensions.x
         let height = dimensions.y
         let depth = dimensions.z
         let plane = width * height
-        var result: [SIMD3<Double>] = []
-        result.reserveCapacity(min(dimensions.voxelCount / 4, 100_000))
 
         func appendCrossing(
             from index: Int,
@@ -267,14 +278,14 @@ struct MetalStudyROIVoxelField: Codable, Equatable, Sendable {
             let fraction = abs(denominator) > 0.000_001
                 ? min(max((0.5 - first) / denominator, 0), 1)
                 : 0.5
-            result.append(
+            visit(
                 origin.vector + (coordinate + axis * fraction) * spacingMM
             )
         }
 
-        for z in 0..<depth {
-            for y in 0..<height {
-                for x in 0..<width {
+        for z in zRange {
+            for y in yRange {
+                for x in xRange {
                     let index = z * plane + y * width + x
                     let coordinate = SIMD3<Double>(Double(x), Double(y), Double(z))
                     if x + 1 < width {
@@ -304,7 +315,6 @@ struct MetalStudyROIVoxelField: Codable, Equatable, Sendable {
                 }
             }
         }
-        return result
     }
 
     func uniformlySampledBoundaryPoints(targetCount: Int) -> [SIMD3<Double>] {
@@ -346,8 +356,43 @@ struct MetalStudyROIVoxelField: Codable, Equatable, Sendable {
     }
 
     func nearestBoundaryPoint(to point: SIMD3<Double>) -> SIMD3<Double>? {
-        boundaryPoints().min {
-            simd_length_squared($0 - point) < simd_length_squared($1 - point)
+        guard isValid else { return nil }
+        let coordinate = (point - origin.vector) / spacingMM
+        guard coordinate.x.isFinite, coordinate.y.isFinite, coordinate.z.isFinite else { return nil }
+        let last = SIMD3<Double>(Double(dimensions.x - 1), Double(dimensions.y - 1), Double(dimensions.z - 1))
+        let clipped = simd_min(simd_max(coordinate, .zero), last)
+        return probabilities.withUnsafeBytes { (values: UnsafeRawBufferPointer) -> SIMD3<Double>? in
+            var radius = 4.0
+            while true {
+                // Include the low-side edge start even when its crossing lies
+                // just inside the search box. Keep the full scan's tie order.
+                func range(_ center: Double, _ count: Int) -> Range<Int> {
+                    let low = max(0, Int(floor(center - radius)) - 1)
+                    let high = min(count, Int(floor(center + radius)) + 1)
+                    return low..<high
+                }
+                let xs = range(clipped.x, dimensions.x)
+                let ys = range(clipped.y, dimensions.y)
+                let zs = range(clipped.z, dimensions.z)
+                var nearest: SIMD3<Double>?
+                var bestSquared = Double.infinity
+                visitBoundaryPoints(values, xRange: xs, yRange: ys, zRange: zs) { candidate in
+                    let squared = simd_length_squared(candidate - point)
+                    if squared < bestSquared {
+                        bestSquared = squared
+                        nearest = candidate
+                    }
+                }
+                if xs.count == dimensions.x && ys.count == dimensions.y && zs.count == dimensions.z {
+                    return nearest
+                }
+                // Projection onto the field box can only reduce distance.
+                // Every unvisited crossing is at least radius voxels from
+                // the clipped point, hence also from the original query.
+                let limit = radius * spacingMM
+                if bestSquared < limit * limit { return nearest }
+                radius *= 2
+            }
         }
     }
 
@@ -824,6 +869,7 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
     var volumeMM3: Double
     var modifiedAt: Date
     var voxelField: MetalStudyROIVoxelField?
+    private var isContourSeed = false
 
     private var kernelAnchorRadii: [Double] = []
     private var kernelSpatialSupportMM = 4.0
@@ -868,6 +914,7 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
         self.init(name: name, studyInstanceUID: studyInstanceUID, frameOfReferenceUID: frameOfReferenceUID,
                   sourceSeriesIdentifier: sourceSeriesIdentifier, color: color, center: result.center, radiusMM: result.radiusMM)
         voxelField = result.field
+        isContourSeed = true
         anchors = result.anchors.map(MetalStudyROIPoint.init)
         anchorKinds = Array(repeating: .automatic, count: anchors.count)
         anchorBaselinePoints = anchors
@@ -974,6 +1021,7 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
         anchorKinds.removeAll()
         anchorBaselinePoints.removeAll()
         voxelField = nil
+        isContourSeed = false
         kernelAnchorRadii.removeAll()
         kernelSurfaceMetric = nil
         kernelSurfaceFit = nil
@@ -1084,6 +1132,7 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
         measuredVolumeMM3: Double? = nil,
         updateVolume: Bool = true
     ) {
+        isContourSeed = false
         self.voxelField = voxelField.isValid ? voxelField : nil
         replaceAutomaticAnchors(with: automaticPoints)
         if updateVolume, let field = self.voxelField {
@@ -1094,6 +1143,7 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
 
     mutating func applyPreviewField(_ field: MetalStudyROIVoxelField) {
         guard field.isValid else { return }
+        isContourSeed = false
         voxelField = field
         // A preview is already deformed. Preserve handle order and avoid
         // applying the authoring fit to its field a second time.
@@ -1112,6 +1162,15 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
             return min(max(base + correction / metric.scale(at: point), -0.5), 0.5)
         }
         return simd_distance(point, center.vector) - radiusMM + (kernelSurfaceFit?.value(at: point) ?? 0)
+    }
+
+    // Only authored primitives need a millimetre-scale transition. Imported
+    // masks and subsequent passes retain their existing image probabilities.
+    fileprivate func initialSurfaceSampler() -> ((SIMD3<Double>) -> Double)? {
+        guard let voxelField else { return implicitValue(at:) }
+        guard isContourSeed else { return nil }
+        let metric = kernelSurfaceMetric ?? MetalStudyROISurfaceMetricCache.shared.metric(for: voxelField)
+        return { point in metric.value(at: point) + (self.kernelSurfaceFit?.value(at: point) ?? 0) }
     }
 
     private func metricSurfaceValue(at point: SIMD3<Double>) -> Double {
@@ -1175,6 +1234,7 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
         duplicate.anchorBaselinePoints = anchorBaselinePoints
         duplicate.supportRadiusMM = supportRadiusMM
         duplicate.volumeMM3 = volumeMM3
+        duplicate.isContourSeed = isContourSeed
         duplicate.voxelField = voxelField
         duplicate.modifiedAt = Date()
         duplicate.rebuildDerivedState()
@@ -1217,6 +1277,7 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
         transferred.anchorKinds = anchorKinds
         transferred.anchorBaselinePoints = anchorBaselinePoints.map(transformedPoint)
         transferred.supportRadiusMM = supportRadiusMM
+        transferred.isContourSeed = isContourSeed
         transferred.voxelField = voxelField?.transformed(by: matrix)
         transferred.volumeMM3 = transferred.voxelField?.volumeMM3 ?? volumeMM3
         transferred.modifiedAt = Date()
@@ -1459,7 +1520,7 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
         case sourceSeriesIdentifier, colorRed, colorGreen, colorBlue
         case center, radiusMM, anchors, anchorKinds, anchorBaselinePoints
         case supportRadiusMM, volumeMM3, modifiedAt
-        case voxelField
+        case voxelField, isContourSeed
     }
 
     init(from decoder: Decoder) throws {
@@ -1487,6 +1548,7 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
         supportRadiusMM = try container.decode(Double.self, forKey: .supportRadiusMM)
         volumeMM3 = try container.decode(Double.self, forKey: .volumeMM3)
         modifiedAt = try container.decode(Date.self, forKey: .modifiedAt)
+        isContourSeed = try container.decodeIfPresent(Bool.self, forKey: .isContourSeed) ?? false
         voxelField = try container.decodeIfPresent(MetalStudyROIVoxelField.self, forKey: .voxelField)
         normalizeAnchorKinds()
         normalizeAnchorBaselines()
@@ -1523,6 +1585,7 @@ struct MetalStudyROI: Codable, Equatable, Identifiable, Sendable {
         try container.encode(supportRadiusMM, forKey: .supportRadiusMM)
         try container.encode(volumeMM3, forKey: .volumeMM3)
         try container.encode(modifiedAt, forKey: .modifiedAt)
+        if isContourSeed { try container.encode(true, forKey: .isContourSeed) }
         try container.encodeIfPresent(voxelField, forKey: .voxelField)
     }
 }
@@ -3212,19 +3275,13 @@ final class MetalStudyROIRefinementRequest: @unchecked Sendable {
 
     private func initialProbabilities(grid: RandomWalkerGrid) -> [Float] {
         var result = Array(repeating: Float(0), count: grid.voxelCount)
+        let sampleSurface = roi.initialSurfaceSampler()
+        let transitionWidthMM = max(grid.spacing * 4, 1.0)
         for index in result.indices where grid.valid[index] {
             let coordinate = grid.coordinate(for: index)
             let point = grid.point(x: coordinate.x, y: coordinate.y, z: coordinate.z)
-            let signedValue = roi.implicitValue(at: point)
-            if roi.voxelField != nil {
-                result[index] = Float(min(max(0.5 - signedValue, 0), 1))
-            } else {
-                // Keep an analytic/manual surface subvoxel-smooth on its first
-                // image refinement. A binary raster can miss a correctly placed
-                // landmark before the image solver has even taken a step.
-                let transitionWidthMM = max(grid.spacing * 4, 1.0)
-                result[index] = Float(min(max(0.5 - signedValue / transitionWidthMM, 0), 1))
-            }
+            let signedValue = sampleSurface.map { $0(point) / transitionWidthMM } ?? roi.implicitValue(at: point)
+            result[index] = Float(min(max(0.5 - signedValue, 0), 1))
         }
         return result
     }

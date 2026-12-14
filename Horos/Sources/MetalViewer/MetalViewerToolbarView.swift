@@ -262,7 +262,7 @@ final class MetalViewerToolbarView: NSView {
 
         roiPopup.menu?.addItem(.separator())
         addItem(NSLocalizedString("New Spherical ROI…", comment: ""), command: .newSphere)
-        addItem(NSLocalizedString("New Contour + Depth ROI", comment: ""), command: .newContour)
+        addItem(NSLocalizedString("New Three-Plane Contour ROI", comment: ""), command: .newContour)
         addItem(
             NSLocalizedString("Create SEG from Legacy Brush ROI", comment: ""),
             command: .createSEGFromLegacyBrush,

@@ -114,28 +114,37 @@ struct MetalStudyROIContourOutline: Sendable {
 }
 
 struct MetalStudyROIContourDraft: Sendable {
-    let reference: MetalStudyROIContourOutline
+    private(set) var reference: MetalStudyROIContourOutline
     private(set) var sections: [MetalStudyROIContourOutline]
     private(set) var lowerDepth: Double = -10
     private(set) var upperDepth: Double = 10
     var roundEnds = true
     var depth: Double { upperDepth - lowerDepth }
-    var sectionDepths: [Double] { sections.map { offset(at: $0.origin) } }
+    var planeCount: Int { Set(sections.map(\.plane)).count }
+    var sectionDepths: [Double] { sections.filter { $0.plane == reference.plane }.map { offset(at: $0.origin) } }
 
     init(outline: MetalStudyROIContourOutline) { reference = outline; sections = [outline] }
 
     func offset(at point: SIMD3<Double>) -> Double { simd_dot(point - reference.origin, reference.normal) }
 
     mutating func add(_ outline: MetalStudyROIContourOutline) throws {
-        guard outline.plane == reference.plane, abs(simd_dot(outline.normal, reference.normal)) > 0.999,
-              outline.worldPoints.allSatisfy({ abs(simd_dot($0 - outline.origin, reference.normal)) <= 0.1 }) else {
-            throw MetalStudyROIContourSeed.Failure.nonparallel
+        let vertices = outline.worldPoints
+        for section in sections {
+            let alignment = abs(simd_dot(outline.normal, section.normal))
+            if outline.plane == section.plane {
+                guard alignment > 0.999,
+                      vertices.allSatisfy({ abs(simd_dot($0 - outline.origin, section.normal)) <= 0.1 })
+                else { throw MetalStudyROIContourSeed.Failure.nonparallel }
+            } else if alignment > 0.01 {
+                throw MetalStudyROIContourSeed.Failure.nonparallel
+            }
         }
-        let z = offset(at: outline.origin)
-        if let index = sections.firstIndex(where: { abs(offset(at: $0.origin) - z) < 0.2 }) { sections.remove(at: index) }
+        if let index = sections.firstIndex(where: {
+            $0.plane == outline.plane && abs(simd_dot(outline.origin - $0.origin, $0.normal)) < 0.2
+        }) { sections.remove(at: index) }
         guard sections.count < 16 else { throw MetalStudyROIContourSeed.Failure.tooManySections }
         sections.append(outline)
-        setRange(lower: lowerDepth, upper: upperDepth)
+        if outline.plane == reference.plane { setRange(lower: lowerDepth, upper: upperDepth) }
     }
 
     mutating func setRange(lower: Double, upper: Double) {
@@ -154,17 +163,24 @@ struct MetalStudyROIContourDraft: Sendable {
         upperDepth = center + half
     }
 
-    mutating func removeLast() { if !sections.isEmpty { sections.removeLast() } }
+    mutating func removeLast() {
+        guard sections.popLast() != nil, let first = sections.first,
+              !sections.contains(where: { $0.plane == reference.plane }) else { return }
+        reference = first
+        setRange(lower: -10, upper: 10)
+    }
 }
 
 enum MetalStudyROIContourSeed {
     enum Failure: LocalizedError {
-        case invalidOutline, selfIntersection, nonparallel, tooManySections, invalidDepth, tooLarge, underresolved, cancelled
+        case conflictingSections, noOverlap, invalidOutline, selfIntersection, nonparallel, tooManySections, invalidDepth, tooLarge, underresolved, cancelled
         var errorDescription: String? {
             switch self {
+            case .conflictingSections: return "The volume differs substantially from a traced section. Compare yellow with orange and adjust that outline."
+            case .noOverlap: return "The outlines do not overlap. Redraw the last outline around the same region."
             case .invalidOutline: return "The contour is too small or incomplete."
             case .selfIntersection: return "The contour crosses itself."
-            case .nonparallel: return "Additional contours must be drawn on parallel slices of the same view."
+            case .nonparallel: return "Keep the MPR planes at the same rotation while tracing."
             case .tooManySections: return "This ROI already has 16 contour sections."
             case .invalidDepth: return "Set a depth of at least 1 mm that includes the contour slices."
             case .tooLarge: return "The selected ROI extent is too large."
@@ -180,6 +196,7 @@ enum MetalStudyROIContourSeed {
         let field: MetalStudyROIVoxelField
         let anchors: [SIMD3<Double>]
         let volumeMM3: Double
+        let sectionMismatch: Double
     }
 
     private struct DistanceImage {
@@ -217,49 +234,215 @@ enum MetalStudyROIContourSeed {
         }
     }
 
+    // A stack of parallel sections defines one profile in patient coordinates.
+    private struct Profile {
+        let frame: MetalStudyROIContourOutline
+        let depths: [Double]
+        let centers: [SIMD2<Double>]
+        let images: [DistanceImage]
+
+        init(_ outlines: [MetalStudyROIContourOutline], spacing: Double, padding: Double,
+             isCancelled: @Sendable () -> Bool) throws {
+            let basis = outlines[0]
+            frame = basis
+            func offset(_ section: MetalStudyROIContourOutline) -> Double {
+                simd_dot(section.origin - basis.origin, basis.normal)
+            }
+            let ordered = outlines.sorted { offset($0) < offset($1) }
+            depths = ordered.map(offset)
+            let polygons = ordered.map { outline in
+                outline.worldPoints.map { point in
+                    let delta = point - basis.origin
+                    return SIMD2<Double>(simd_dot(delta, basis.horizontal), simd_dot(delta, basis.vertical))
+                }
+            }
+            centers = polygons.map { MetalStudyROIContourOutline.centroid(of: $0) }
+            images = try polygons.map { polygon in
+                let margin = SIMD2<Double>(repeating: padding)
+                let lower = polygon.reduce(polygon[0]) { simd_min($0, $1) }
+                let upper = polygon.reduce(polygon[0]) { simd_max($0, $1) }
+                return try DistanceImage(polygon: polygon, minimum: lower - margin,
+                                         maximum: upper + margin, spacing: spacing, isCancelled: isCancelled)
+            }
+        }
+
+        func distance(at point: SIMD3<Double>) -> Double {
+            let p = point - frame.origin
+            let depth = simd_dot(p, frame.normal)
+            let uv = SIMD2<Double>(simd_dot(p, frame.horizontal), simd_dot(p, frame.vertical))
+            var hi = 0
+            while hi < depths.count - 1, depth > depths[hi] { hi += 1 }
+            let lo = max(hi - 1, 0)
+            let t = hi == lo ? 0 : min(max((depth - depths[lo]) / (depths[hi] - depths[lo]), 0), 1)
+            // Follow profile translation before interpolating distances;
+            // otherwise disjoint, offset sections can vanish in between.
+            let distance: Double
+            if t <= 0 {
+                distance = images[lo].value(at: uv)
+            } else if t >= 1 {
+                distance = images[hi].value(at: uv)
+            } else {
+                let center = centers[lo] * (1 - t) + centers[hi] * t
+                distance = images[lo].value(at: uv + centers[lo] - center) * (1 - t)
+                    + images[hi].value(at: uv + centers[hi] - center) * t
+            }
+            return distance
+        }
+    }
+
+    // Check the actual rasterized seed on each authored slice. A discrepancy
+    // smaller than the sampling tolerance is expected at the voxel boundary.
+    private static func checkSections(_ profiles: [Profile], field: MetalStudyROIVoxelField,
+                                      isCancelled: @Sendable () -> Bool) throws -> Double {
+        var worstFraction = 0.0
+        let spacing = field.spacingMM
+        for profile in profiles {
+            for (index, image) in profile.images.enumerated() {
+                let frame = profile.frame
+                let origin = frame.origin + frame.normal * profile.depths[index]
+                var unionCount = 0
+                var intersectionCount = 0
+                var mismatchCount = 0
+                for y in 0..<image.height {
+                    if isCancelled() { throw Failure.cancelled }
+                    for x in 0..<image.width {
+                        let distance = Double(image.values[y * image.width + x])
+                        let uv = image.origin + SIMD2<Double>(Double(x), Double(y)) * spacing
+                        let point = origin + frame.horizontal * uv.x + frame.vertical * uv.y
+                        let inside = (field.probability(at: point) ?? 0) >= 0.5
+                        if inside || distance < 0 { unionCount += 1 }
+                        if inside && distance < 0 { intersectionCount += 1 }
+                        if abs(distance) > max(spacing * 1.5, 0.75), inside != (distance < 0) {
+                            mismatchCount += 1
+                        }
+                    }
+                }
+                guard intersectionCount > 0 else { throw Failure.noOverlap }
+                worstFraction = max(worstFraction, Double(mismatchCount) / Double(unionCount))
+            }
+        }
+        return worstFraction
+    }
+
+    /// Link thresholded regions by minimum-cost face-connected paths. Traversing
+    /// existing foreground is free. Short gaps with stronger contour support
+    /// cost less than long gaps through low-probability voxels.
+    private static func connectRegions(_ bytes: inout [UInt8], dimensions: MetalStudyROIGridDimensions,
+                                       insideCount: Int, isCancelled: @Sendable () -> Bool) throws -> Int {
+        guard let start = bytes.firstIndex(where: { $0 >= 128 }) else { throw Failure.noOverlap }
+        let row = dimensions.x, plane = row * dimensions.y
+        let offsets = [-1, 1, -row, row, -plane, plane]
+        var parent = Array(repeating: Int32(-1), count: bytes.count)
+        let connected: Int32 = -2
+        parent[start] = connected
+        // Seal the padding so a flat index can never wrap onto another row.
+        for z in 0..<dimensions.z {
+            for y in 0..<dimensions.y {
+                let base = z * plane + y * row
+                if z == 0 || z == dimensions.z - 1 || y == 0 || y == dimensions.y - 1 {
+                    for x in 0..<row { parent[base + x] = connected }
+                } else {
+                    parent[base] = connected
+                    parent[base + row - 1] = connected
+                }
+            }
+        }
+
+        // Costs are integers from zero to eight. Nine rotating buckets process
+        // nodes in distance order. Each incoming step to a voxel has the same
+        // cost, so the first predecessor to discover it is already optimal.
+        var buckets = Array(repeating: [Int](), count: 9)
+        buckets[0].append(start)
+        var cost = 0
+        var remaining = insideCount
+        var added = 0
+        var steps = 0
+        while remaining > 0 {
+            if steps.isMultiple(of: 4096) && isCancelled() { throw Failure.cancelled }
+            let bucket = cost % buckets.count
+            guard let index = buckets[bucket].popLast() else {
+                cost += 1
+                continue
+            }
+            steps += 1
+            if bytes[index] >= 128 {
+                remaining -= 1
+                var cursor = index
+                while parent[cursor] != connected {
+                    let previous = Int(parent[cursor])
+                    parent[cursor] = connected
+                    if bytes[cursor] < 128 {
+                        bytes[cursor] = 255
+                        added += 1
+                    }
+                    cursor = previous
+                }
+            }
+            for offset in offsets {
+                let neighbor = index + offset
+                guard parent[neighbor] == -1 else { continue }
+                let value = Int(bytes[neighbor])
+                let step = value >= 128 ? 0 : 1 + (127 - value) / 16
+                parent[neighbor] = Int32(index)
+                buckets[(cost + step) % 9].append(neighbor)
+            }
+        }
+        return insideCount + added
+    }
+
     static func build(_ draft: MetalStudyROIContourDraft, preview: Bool = false,
                       isCancelled: @escaping @Sendable () -> Bool) throws -> Result {
         precondition(!Thread.isMainThread)
-        guard !draft.sections.isEmpty, draft.depth.isFinite, (1...500).contains(draft.depth),
-              draft.sectionDepths.allSatisfy({ $0 > draft.lowerDepth && $0 < draft.upperDepth }) else { throw Failure.invalidDepth }
-        let frame = draft.reference
-        let sections = draft.sections.sorted { draft.offset(at: $0.origin) < draft.offset(at: $1.origin) }
-        let polygons = sections.map { outline in
-            outline.worldPoints.map { point in
-                let offset = point - frame.origin
-                return SIMD2<Double>(simd_dot(offset, frame.horizontal), simd_dot(offset, frame.vertical))
-            }
+        guard !draft.sections.isEmpty else { throw Failure.invalidOutline }
+        let singlePlane = draft.planeCount == 1
+        if singlePlane {
+            guard draft.depth.isFinite, (1...500).contains(draft.depth),
+                  draft.sectionDepths.allSatisfy({ $0 > draft.lowerDepth && $0 < draft.upperDepth })
+            else { throw Failure.invalidDepth }
         }
-        let centers = polygons.map { MetalStudyROIContourOutline.centroid(of: $0) }
-        let vertices = polygons.flatMap { $0 }
-        let lower = vertices.reduce(vertices[0]) { simd_min($0, $1) }
-        let upper = vertices.reduce(vertices[0]) { simd_max($0, $1) }
+        let frame = draft.reference
+        let vertices = draft.sections.flatMap { $0.worldPoints }.map { point in
+            let delta = point - frame.origin
+            return SIMD3<Double>(simd_dot(delta, frame.horizontal), simd_dot(delta, frame.vertical),
+                                 simd_dot(delta, frame.normal))
+        }
+        var lower = vertices.reduce(vertices[0]) { simd_min($0, $1) }
+        var upper = vertices.reduce(vertices[0]) { simd_max($0, $1) }
+        if singlePlane {
+            lower.z = draft.lowerDepth
+            upper.z = draft.upperDepth
+        }
         let corners = [lower.x, upper.x].flatMap { x in
             [lower.y, upper.y].flatMap { y in
-                [draft.lowerDepth, draft.upperDepth].map { frame.origin + frame.horizontal * x + frame.vertical * y + frame.normal * $0 }
+                [lower.z, upper.z].map { frame.origin + frame.horizontal * x + frame.vertical * y + frame.normal * $0 }
             }
         }
         let worldMinimum = corners.reduce(corners[0]) { simd_min($0, $1) }
         let worldMaximum = corners.reduce(corners[0]) { simd_max($0, $1) }
         let extent = worldMaximum - worldMinimum
         guard extent.x.isFinite, extent.y.isFinite, extent.z.isFinite, simd_reduce_max(extent) <= 600 else { throw Failure.tooLarge }
-        var spacing = min(preview ? 1.0 : 0.5, draft.depth * 0.25)
+        let thickness = singlePlane ? draft.depth : simd_reduce_min(upper - lower)
+        guard thickness > 0 else { throw Failure.underresolved }
+        let softness = singlePlane ? 0 : min(3.0, max(0.1, thickness * 0.04))
+        let margin = softness * log(Double(draft.planeCount))
+        var spacing = min(preview ? 1.0 : 0.5, max(0.1, thickness * 0.25))
         let budget = preview ? 200_000 : 1_500_000
         func size() -> MetalStudyROIGridDimensions {
-            let padded = extent + SIMD3<Double>(repeating: max(2, spacing * 3) * 2)
+            let padded = extent + SIMD3<Double>(repeating: (max(2, spacing * 3) + margin) * 2)
             return .init(x: Int(ceil(padded.x / spacing)) + 1, y: Int(ceil(padded.y / spacing)) + 1,
                          z: Int(ceil(padded.z / spacing)) + 1)
         }
         while size().voxelCount > budget { spacing *= 1.1 }
-        guard draft.depth / spacing >= 2 else { throw Failure.underresolved }
-        let dimensions = size(), padding = max(2, spacing * 3)
+        guard thickness / spacing >= 2 else { throw Failure.underresolved }
+        let dimensions = size(), padding = max(2, spacing * 3) + margin
         let origin = worldMinimum - SIMD3<Double>(repeating: padding)
-        let images = try polygons.map { polygon in
-            try DistanceImage(polygon: polygon, minimum: lower - SIMD2<Double>(repeating: padding),
-                              maximum: upper + SIMD2<Double>(repeating: padding), spacing: spacing, isCancelled: isCancelled)
+        let groups = Dictionary(grouping: draft.sections, by: \.plane)
+        let profiles = try groups.sorted { $0.key < $1.key }.map { group in
+            try Profile(group.value, spacing: spacing, padding: padding, isCancelled: isCancelled)
         }
-        let depths = sections.map { draft.offset(at: $0.origin) }
-        let rounding = draft.roundEnds
+        let depths = draft.sectionDepths.sorted()
+        let blendDistance = max(spacing * 2, thickness * 0.2)
+        let rounding = singlePlane && draft.roundEnds
             ? min(5, draft.depth * 0.25, max(0, min(depths[0] - draft.lowerDepth, draft.upperDepth - depths[depths.count - 1]))) : 0
         var bytes = Array(repeating: UInt8(0), count: dimensions.voxelCount)
         var insideCount = 0
@@ -267,38 +450,57 @@ enum MetalStudyROIContourSeed {
             if isCancelled() { throw Failure.cancelled }
             for y in 1..<(dimensions.y - 1) {
                 for x in 1..<(dimensions.x - 1) {
-                    let p = origin + SIMD3<Double>(Double(x), Double(y), Double(z)) * spacing - frame.origin
-                    let depth = simd_dot(p, frame.normal)
-                    let cap = max(draft.lowerDepth - depth, depth - draft.upperDepth)
-                    if cap > spacing * 2 { continue }
-                    let uv = SIMD2<Double>(simd_dot(p, frame.horizontal), simd_dot(p, frame.vertical))
-                    var hi = 0
-                    while hi < depths.count - 1, depth > depths[hi] { hi += 1 }
-                    let lo = max(hi - 1, 0)
-                    let t = hi == lo ? 0 : min(max((depth - depths[lo]) / (depths[hi] - depths[lo]), 0), 1)
-                    // Follow profile translation before interpolating distances;
-                    // otherwise disjoint, offset sections can vanish in between.
-                    let distance: Double
-                    if t <= 0 {
-                        distance = images[lo].value(at: uv)
-                    } else if t >= 1 {
-                        distance = images[hi].value(at: uv)
+                    let point = origin + SIMD3<Double>(Double(x), Double(y), Double(z)) * spacing
+                    let value: Double
+                    if singlePlane {
+                        let depth = draft.offset(at: point)
+                        let cap = max(draft.lowerDepth - depth, depth - draft.upperDepth)
+                        if cap > spacing * 2 { continue }
+                        let distance = profiles[0].distance(at: point)
+                        let blend = rounding > 0 ? max(1 - abs(distance - cap) / rounding, 0) : 0
+                        value = max(distance, cap) + rounding * blend * blend * 0.25
                     } else {
-                        let center = centers[lo] * (1 - t) + centers[hi] * t
-                        distance = images[lo].value(at: uv + centers[lo] - center) * (1 - t)
-                            + images[hi].value(at: uv + centers[hi] - center) * t
+                        // Interpolate signed cross-sections near their actual planes.
+                        // The bounded silhouette intersection closes the surface farther away.
+                        var peak = -Double.infinity
+                        var sum = 0.0
+                        var weightedDistance = 0.0
+                        var totalWeight = 0.0
+                        for profile in profiles {
+                            let distance = profile.distance(at: point)
+                            let axial = simd_dot(point - profile.frame.origin, profile.frame.normal)
+                            let separation = profile.depths.reduce(Double.infinity) { min($0, abs(axial - $1)) }
+                            let ratio = blendDistance / max(separation, spacing * 0.05)
+                            let weight = ratio * ratio * ratio * ratio
+                            weightedDistance += weight * distance
+                            totalWeight += weight
+                            if distance > peak {
+                                sum = sum * exp((peak - distance) / softness) + 1
+                                peak = distance
+                            } else {
+                                sum += exp((distance - peak) / softness)
+                            }
+                        }
+                        let envelope = peak + softness * log(sum / Double(profiles.count))
+                        value = (weightedDistance + envelope) / (totalWeight + 1)
                     }
-                    let blend = rounding > 0 ? max(1 - abs(distance - cap) / rounding, 0) : 0
-                    let value = max(distance, cap) + rounding * blend * blend * 0.25
                     let probability = min(max(0.5 - value / (spacing * 2), 0), 1)
                     let byte = UInt8((probability * 255).rounded())
                     bytes[(z * dimensions.y + y) * dimensions.x + x] = byte
-                    if byte >= 128 { insideCount += 1 }
+                    if byte >= 128 {
+                        insideCount += 1
+                    }
                 }
             }
         }
-        guard insideCount > 0 else { throw Failure.underresolved }
+        guard insideCount > 0 else { throw singlePlane ? Failure.underresolved : Failure.noOverlap }
+        insideCount = try connectRegions(&bytes, dimensions: dimensions, insideCount: insideCount, isCancelled: isCancelled)
         let field = MetalStudyROIVoxelField(dimensions: dimensions, origin: MetalStudyROIPoint(origin), spacingMM: spacing, probabilities: Data(bytes))
+        var sectionMismatch = 0.0
+        if !singlePlane {
+            sectionMismatch = try checkSections(profiles, field: field, isCancelled: isCancelled)
+            if !preview && sectionMismatch > 0.25 { throw Failure.conflictingSections }
+        }
         if isCancelled() { throw Failure.cancelled }
         let anchors = preview ? [] : field.uniformlySampledBoundaryPoints(targetCount: 32)
         if isCancelled() { throw Failure.cancelled }
@@ -306,6 +508,7 @@ enum MetalStudyROIContourSeed {
         if isCancelled() { throw Failure.cancelled }
         let center = (worldMinimum + worldMaximum) * 0.5
         return .init(center: center, radiusMM: corners.map { simd_distance($0, center) }.max() ?? 1,
-                     field: field, anchors: anchors, volumeMM3: Double(insideCount) * spacing * spacing * spacing)
+                     field: field, anchors: anchors, volumeMM3: Double(insideCount) * spacing * spacing * spacing,
+                     sectionMismatch: sectionMismatch)
     }
 }

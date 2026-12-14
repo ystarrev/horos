@@ -70,7 +70,8 @@ def local_edit(anchors, baselines, normals, base, spacing=0.5):
 class LocalROIEditTests(unittest.TestCase):
     def test_dense_outline_is_not_discarded_when_handles_are_thinned(self):
         build = declaration("static func build(", BUILDER)
-        for text in ("let polygons = sections.map", "let field = MetalStudyROIVoxelField",
+        self.assertIn("let polygons = ordered.map", declaration("private struct Profile", BUILDER))
+        for text in ("let field = MetalStudyROIVoxelField",
                      "field.uniformlySampledBoundaryPoints(targetCount: 32)", "field: field, anchors: anchors"):
             self.assertIn(text, build)
         self.assertLess(build.index("let field = MetalStudyROIVoxelField"), build.index("field.uniformlySampledBoundaryPoints"))

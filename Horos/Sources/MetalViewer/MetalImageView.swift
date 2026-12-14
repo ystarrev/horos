@@ -786,14 +786,14 @@ final class MetalImageView: MTKView {
         addSubview(mprPreviewOverlayView)
         addSubview(contourControls, positioned: .above, relativeTo: mprPreviewOverlayView)
         contourControls.depthDidChange = { [weak self] depth in
-            guard let self, var draft = self.contourDraft, !self.isCommittingContourROI,
+            guard let self, var draft = self.contourDraft, draft.planeCount == 1, !self.isCommittingContourROI,
                   abs(draft.depth - depth) > 0.01 else { return }
             draft.setDepth(depth)
             self.contourDraft = draft
             self.requestContourROI()
         }
         contourControls.roundingDidChange = { [weak self] rounded in
-            guard let self, var draft = self.contourDraft, !self.isCommittingContourROI else { return }
+            guard let self, var draft = self.contourDraft, draft.planeCount == 1, !self.isCommittingContourROI else { return }
             draft.roundEnds = rounded
             self.contourDraft = draft
             self.requestContourROI()
@@ -1308,6 +1308,7 @@ final class MetalImageView: MTKView {
         if beginStudyROIInteraction(
             at: dragAnchor,
             tool: activeMouseTool,
+            adjustContourDepth: event.modifierFlags.contains(.option),
             permitsSphereCreation: button == .left
         ) {
             updateMouseAnnotationState(from: dragAnchor)
@@ -2235,6 +2236,7 @@ final class MetalImageView: MTKView {
     private func beginStudyROIInteraction(
         at point: CGPoint,
         tool: MetalViewerMouseTool,
+        adjustContourDepth: Bool,
         permitsSphereCreation: Bool
     ) -> Bool {
         guard renderer.displayMode == .mpr3D,
@@ -2247,7 +2249,8 @@ final class MetalImageView: MTKView {
             guard let slice = studyROISliceGeometries().first(where: { $0.imageRect.contains(point) }) else { return true }
             let world = slice.worldPoint(horizontal: Double((point.x - slice.imageRect.minX) / slice.imageRect.width),
                                          vertical: Double((point.y - slice.imageRect.minY) / slice.imageRect.height))
-            if let draft = contourDraft, slice.planeRawValue != draft.reference.plane {
+            if adjustContourDepth, let draft = contourDraft, draft.planeCount == 1,
+               slice.planeRawValue != draft.reference.plane {
                 let limit = contourDepthLimit(at: point, slice: slice) ?? .range
                 activeStudyROIGesture = .contourDepth(slice: slice, start: draft.offset(at: world), limit: limit)
                 MetalViewerMouseToolArtwork.openCenterCrosshairCursor.set()
@@ -2540,14 +2543,18 @@ final class MetalImageView: MTKView {
                             sourceSeriesIdentifier: sourceSeries, color: palette[store.rois.count % palette.count])
                         self.setStudyROIEditingMode(.inactive)
                     } else {
+                        if shape.sectionMismatch > 0.25 {
+                            self.contourROIError = MetalStudyROIContourSeed.Failure.conflictingSections.localizedDescription
+                        } else if shape.sectionMismatch > 0 {
+                            self.contourROIError = NSLocalizedString("Compare the yellow preview with your orange outlines before creating the ROI.", comment: "")
+                        }
                         self.contourPreviewROI = MetalStudyROI(contourSeed: shape, name: "",
                             studyInstanceUID: sourceStudy, frameOfReferenceUID: frameUID,
                             sourceSeriesIdentifier: sourceSeries, color: .systemYellow)
                         self.contourPreviewCache = nil
                     }
                 case let .failure(error):
-                    self.contourROIError = commit ? error.localizedDescription
-                        : NSLocalizedString("Preview unavailable at this resolution.", comment: "")
+                    self.contourROIError = error.localizedDescription
                     if commit { self.studyROIMessageHandler?(error.localizedDescription); NSSound.beep() }
                 }
                 self.updateContourControls()
@@ -3090,8 +3097,8 @@ final class MetalImageView: MTKView {
             path.stroke()
         }
         for slice in slices {
-            if contourPreviewROI == nil, let draft = contourDraft {
-                NSColor.systemYellow.setStroke()
+            if let draft = contourDraft {
+                NSColor.systemOrange.setStroke()
                 for outline in draft.sections where outline.plane == slice.planeRawValue {
                     drawContourROIStroke(outline.worldPoints, slice: slice, closed: true)
                 }
@@ -3101,7 +3108,7 @@ final class MetalImageView: MTKView {
                 NSColor.systemYellow.setStroke()
                 drawContourROIStroke(points, slice: slice, closed: false)
             }
-            if let draft = contourDraft {
+            if let draft = contourDraft, draft.planeCount == 1 {
                 for level in [draft.lowerDepth, draft.upperDepth] {
                     guard let line = contourDepthLine(at: level, slice: slice) else { continue }
                     let a = studyROIOverlayPoint(fromMetalViewPoint: line.0)
@@ -3118,8 +3125,15 @@ final class MetalImageView: MTKView {
                 }
             }
         }
+        let instruction: String
+        switch contourDraft?.planeCount ?? 0 {
+        case 0: instruction = NSLocalizedString("Trace an outline in any view.", comment: "")
+        case 1: instruction = NSLocalizedString("Trace another view or Option-drag there to set depth.", comment: "")
+        case 2: instruction = NSLocalizedString("Trace the third view or create the ROI.", comment: "")
+        default: instruction = NSLocalizedString("Redraw any outline or create the ROI.", comment: "")
+        }
         let status = contourROIError ?? (isCommittingContourROI
-            ? NSLocalizedString("Creating ROI...", comment: "") : NSLocalizedString("Contour + Depth", comment: ""))
+            ? NSLocalizedString("Creating ROI...", comment: "") : instruction)
         NSAttributedString(string: status, attributes: [
             .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
             .foregroundColor: NSColor.systemYellow,
@@ -3238,7 +3252,7 @@ final class MetalImageView: MTKView {
            renderer.mprROIWorldPoint(at: point, in: bounds) != nil {
             resetMPRLineCursor()
             if !contourControls.isHidden, contourControls.frame.contains(point) { return }
-            if let draft = contourDraft,
+            if modifierFlags.contains(.option), let draft = contourDraft, draft.planeCount == 1,
                let slice = studyROISliceGeometries().first(where: { $0.imageRect.contains(point) }),
                slice.planeRawValue != draft.reference.plane {
                 MetalViewerMouseToolArtwork.openCenterCrosshairCursor.set()

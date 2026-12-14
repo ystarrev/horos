@@ -115,10 +115,18 @@ final class MetalStudyROIContourControls: NSGlassEffectView, NSTextFieldDelegate
         depthSlider.doubleValue = draft.depth
         if depthField.currentEditor() == nil { depthField.doubleValue = draft.depth }
         roundButton.state = draft.roundEnds ? .on : .off
-        sectionLabel.stringValue = String(format: NSLocalizedString("Sections: %d", comment: ""), draft.sections.count)
-        depthSlider.isEnabled = !locked
-        depthField.isEnabled = !locked
-        roundButton.isEnabled = !locked
+        let manualDepth = draft.planeCount == 1
+        sectionLabel.stringValue = manualDepth
+            ? String(format: NSLocalizedString("Sections: %d", comment: ""), draft.sections.count)
+            : String(format: NSLocalizedString("%d of 3 views", comment: ""), draft.planeCount)
+        depthSlider.isEnabled = manualDepth && !locked
+        depthField.isEnabled = manualDepth && !locked
+        roundButton.isEnabled = manualDepth && !locked
+        if !manualDepth {
+            depthField.objectValue = nil
+            depthField.placeholderString = NSLocalizedString("Auto", comment: "")
+            roundButton.state = .off
+        }
         removeButton.isEnabled = !locked
         createButton.isEnabled = canCreate && !locked
         if busy { progress.startAnimation(nil) } else { progress.stopAnimation(nil) }

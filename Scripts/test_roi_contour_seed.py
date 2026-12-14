@@ -74,14 +74,14 @@ class ContourSeedSourceTests(unittest.TestCase):
     def test_menu_replaces_the_unsuccessful_three_way_tool(self):
         toolbar = (DIRECTORY / "MetalViewerToolbarView.swift").read_text()
         window = (DIRECTORY / "MetalViewerWindowController.swift").read_text()
-        self.assertIn('"New Contour + Depth ROI", comment: ""), command: .newContour', toolbar)
+        self.assertIn('"New Three-Plane Contour ROI", comment: ""), command: .newContour', toolbar)
         self.assertIn("case .newSphere, .newContour:", window)
         self.assertIn("setStudyROIEditingMode(.createContour, in: activePaneView)", window)
         self.assertNotIn("ThreeWay", VIEW + ROI + toolbar + window)
 
-    def test_outline_captures_geometry_and_perpendicular_drag_sets_depth(self):
+    def test_perpendicular_strokes_draw_unless_option_sets_depth(self):
         begin = declaration("private func beginStudyROIInteraction(", VIEW)
-        for text in ("studyROISliceGeometries()", "slice.worldPoint(horizontal:", "slice.planeRawValue != draft.reference.plane",
+        for text in ("if adjustContourDepth", "draft.planeCount == 1", "studyROISliceGeometries()", "slice.worldPoint(horizontal:", "slice.planeRawValue != draft.reference.plane",
                      ".contourDepth(slice: slice", ".contourStroke(slice: slice"):
             self.assertIn(text, begin)
         drag = declaration("private func updateContourDepth(", VIEW)
@@ -102,22 +102,78 @@ class ContourSeedSourceTests(unittest.TestCase):
 
     def test_parallel_sections_are_bounded_and_replace_same_slice(self):
         add = declaration("mutating func add(", SEED)
-        for text in ("outline.plane == reference.plane", "reference.normal", "<= 0.1", "< 0.2", "sections.count < 16"):
+        for text in ("outline.plane == section.plane", "alignment > 0.01", "$0.plane == outline.plane", "<= 0.1", "< 0.2", "sections.count < 16"):
             self.assertIn(text, add)
         self.assertLess(add.index("Failure.nonparallel"), add.index("sections.remove"))
         self.assertIn("sectionDepths.allSatisfy", SEED)
 
     def test_core_is_direct_extrusion_with_distance_interpolation_and_rounded_edges(self):
         build = declaration("static func build(", SEED)
+        profile = declaration("private struct Profile", SEED)
         for text in ("let cap = max(draft.lowerDepth - depth, depth - draft.upperDepth)",
                      "images[lo].value(at: uv + centers[lo] - center) * (1 - t)",
                      "images[hi].value(at: uv + centers[hi] - center) * t",
                      "max(distance, cap) + rounding * blend * blend * 0.25", "if !preview { MetalStudyROI.prepareSurfaceMetric"):
-            self.assertIn(text, build)
+            self.assertIn(text, build + profile)
         for forbidden in ("SparseSolve", "Euclid", "fittedField", "interpolationPin", "residuals"):
             self.assertNotIn(forbidden, SEED)
         self.assertIn("preview ? 200_000 : 1_500_000", build)
-        self.assertIn("draft.depth / spacing >= 2", build)
+        self.assertIn("thickness / spacing >= 2", build)
+
+    def test_multi_plane_seed_uses_all_profiles_and_checks_original_slices(self):
+        build = declaration("static func build(", SEED)
+        for marker in ("Dictionary(grouping: draft.sections", "for profile in profiles",
+                       "profile.distance(at: point)", "log(sum / Double(profiles.count))",
+                       "try checkSections(profiles", "try connectRegions(&bytes",
+                       "weightedDistance += weight * distance"):
+            self.assertIn(marker, build)
+        self.assertIn("let manualDepth = draft.planeCount == 1", CONTROLS)
+
+    def test_sphere_and_contour_share_first_pass_transition_only(self):
+        sample = declaration("fileprivate func initialSurfaceSampler(", ROI)
+        self.assertIn("return implicitValue(at:)", sample)
+        self.assertIn("guard isContourSeed else { return nil }", sample)
+        self.assertIn("metric.value(at: point)", sample)
+        self.assertIn("isContourSeed = false", declaration("mutating func applyImageRefinement(", ROI))
+        self.assertIn("forKey: .isContourSeed) ?? false", ROI)
+        self.assertIn("$0(point) / transitionWidthMM", declaration("private func initialProbabilities(", ROI))
+
+    def test_an_offset_cross_section_survives_a_narrower_perpendicular_projection(self):
+        def sample(distances, separations):
+            peak = max(distances)
+            envelope = peak + 0.8 * math.log(sum(math.exp((v - peak) / 0.8) for v in distances) / len(distances))
+            weights = [(4 / max(d, 0.025)) ** 4 for d in separations]
+            return (sum(w * v for w, v in zip(weights, distances)) + envelope) / (1 + sum(weights))
+
+        # An interior point on one drawn section lies outside both projections.
+        # The previous smooth intersection deleted this part of the outline.
+        self.assertLess(sample([-2, 5, 4], [0, 8, 10]), 0)
+        self.assertGreater(sample([2, -5, -4], [0, 8, 10]), 0)
+        self.assertAlmostEqual(sample([0, 5, 4], [0, 8, 10]), 0, places=6)
+        self.assertGreater(sample([2, 3, 4], [8, 8, 8]), 0)
+        self.assertLess(sample([-2, -3, -4], [8, 8, 8]), 0)
+
+    def test_connected_field_is_used_for_sections_anchors_and_volume(self):
+        build = declaration("static func build(", SEED)
+        for check in ("try checkSections(", "try connectRegions("):
+            self.assertLess(build.index(check), build.index("let anchors"))
+        sections = declaration("private static func checkSections(", SEED)
+        self.assertIn("field.probability(at: point)", sections)
+        self.assertIn("inside != (distance < 0)", sections)
+        self.assertLess(build.index("insideCount = try connectRegions"), build.index("probabilities: Data(bytes)"))
+        connect = declaration("private static func connectRegions(", SEED)
+        self.assertIn("bytes[cursor] = 255", connect)
+        self.assertIn("return insideCount + added", connect)
+        self.assertNotIn("Failure.disconnected", SEED)
+
+    def test_rough_section_disagreement_is_local_and_previewable(self):
+        sections = declaration("private static func checkSections(", SEED)
+        self.assertIn("Double(mismatchCount) / Double(unionCount)", sections)
+        self.assertIn("guard intersectionCount > 0", sections)
+        self.assertNotIn("throw Failure.conflictingSections", sections)
+        build = declaration("static func build(", SEED)
+        self.assertIn("if !preview && sectionMismatch > 0.25", build)
+        self.assertIn("if shape.sectionMismatch > 0.25", VIEW)
 
     def test_final_seed_has_sparse_automatic_handles_and_one_undo(self):
         seed = declaration("init(contourSeed", ROI)
@@ -135,7 +191,8 @@ class ContourSeedSourceTests(unittest.TestCase):
         seed = declaration("init(contourSeed", ROI)
         self.assertIn("volumeMM3 = result.volumeMM3", seed)
         self.assertNotIn("field.volumeMM3", seed)
-        self.assertIn("if byte >= 128 { insideCount += 1 }", SEED)
+        self.assertIn("if byte >= 128", SEED)
+        self.assertIn("insideCount += 1", SEED)
         self.assertIn("if t <= 0", SEED)
         self.assertIn("else if t >= 1", SEED)
 
@@ -208,6 +265,7 @@ class ContourSeedSourceTests(unittest.TestCase):
 
     def test_project_has_no_old_files_or_new_dependency(self):
         project = (ROOT / "Horos.xcodeproj/project.pbxproj").read_text()
+        project = project.replace("/* Horos/Sources/MetalViewer/", "/* ")
         for filename in ("MetalStudyROIContourSeed.swift", "MetalStudyROIContourControls.swift"):
             self.assertEqual(project.count(f"/* {filename} in Sources */"), 2)
             self.assertEqual(project.count(f"/* {filename} */"), 3)

@@ -917,6 +917,7 @@
 		F4DEC000000100000000001 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 29B97325FDCFA39411CA2CEA /* Foundation.framework */; };
 		F4E700010000000000000001 /* SurgicalProcedureImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4E700020000000000000001 /* SurgicalProcedureImporter.swift */; };
 		F4E700010000000000000002 /* SurgicalProcedureTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4E700020000000000000002 /* SurgicalProcedureTimeline.swift */; };
+		F4E700010000000000000003 /* SurgicalProcedureIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4E700020000000000000003 /* SurgicalProcedureIndex.swift */; };
 		F4E709230001000000000001 /* ClinicAlbumMatching.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4E709230002000000000001 /* ClinicAlbumMatching.swift */; };
 		F4E709230001000000000002 /* ClinicAlbumImportController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4E709230002000000000002 /* ClinicAlbumImportController.swift */; };
 		F4E709230001000000000003 /* ClinicAlbumOCR.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4E709230002000000000003 /* ClinicAlbumOCR.swift */; };
@@ -1918,6 +1919,7 @@
 		F4DEC000000200000000002 /* Quartz.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Quartz.framework; path = System/Library/Frameworks/Quartz.framework; sourceTree = SDKROOT; };
 		F4E700020000000000000001 /* SurgicalProcedureImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SurgicalProcedureImporter.swift; path = Horos/Sources/SurgicalProcedureImporter.swift; sourceTree = SOURCE_ROOT; };
 		F4E700020000000000000002 /* SurgicalProcedureTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SurgicalProcedureTimeline.swift; path = Horos/Sources/SurgicalProcedureTimeline.swift; sourceTree = SOURCE_ROOT; };
+		F4E700020000000000000003 /* SurgicalProcedureIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SurgicalProcedureIndex.swift; path = Horos/Sources/SurgicalProcedureIndex.swift; sourceTree = SOURCE_ROOT; };
 		F4E709230002000000000001 /* ClinicAlbumMatching.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ClinicAlbumMatching.swift; path = Horos/Sources/ClinicAlbumMatching.swift; sourceTree = SOURCE_ROOT; };
 		F4E709230002000000000002 /* ClinicAlbumImportController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ClinicAlbumImportController.swift; path = Horos/Sources/ClinicAlbumImportController.swift; sourceTree = SOURCE_ROOT; };
 		F4E709230002000000000003 /* ClinicAlbumOCR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ClinicAlbumOCR.swift; path = Horos/Sources/ClinicAlbumOCR.swift; sourceTree = SOURCE_ROOT; };
@@ -3008,6 +3010,7 @@
 				F4CDA0020000000000000003 /* SmartAlbumEditor.swift */,
 				F4E700020000000000000001 /* SurgicalProcedureImporter.swift */,
 				F4E700020000000000000002 /* SurgicalProcedureTimeline.swift */,
+				F4E700020000000000000003 /* SurgicalProcedureIndex.swift */,
 				F4E709230002000000000001 /* ClinicAlbumMatching.swift */,
 				F4E709230002000000000002 /* ClinicAlbumImportController.swift */,
 				F4E709230002000000000003 /* ClinicAlbumOCR.swift */,
@@ -4389,6 +4392,7 @@
 				F4CDA0010000000000000003 /* SmartAlbumEditor.swift in Sources */,
 				F4E700010000000000000001 /* SurgicalProcedureImporter.swift in Sources */,
 				F4E700010000000000000002 /* SurgicalProcedureTimeline.swift in Sources */,
+				F4E700010000000000000003 /* SurgicalProcedureIndex.swift in Sources */,
 				F4E709230001000000000001 /* ClinicAlbumMatching.swift in Sources */,
 				F4E709230001000000000002 /* ClinicAlbumImportController.swift in Sources */,
 				F4E709230001000000000003 /* ClinicAlbumOCR.swift in Sources */,

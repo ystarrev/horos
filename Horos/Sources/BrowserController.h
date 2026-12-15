@@ -98,8 +98,6 @@ extern NSString * const O2PasteboardTypeDatabaseObjectXIDs;
     long					loadPreviewIndex, previousNoOfFiles;
     NSManagedObject			*previousItem;
     NSCache                 *_samePatientStudyGroupCache;
-    NSMutableDictionary     *_surgerySearchEvents;
-    NSTimeInterval          _surgerySearchDatabaseModification;
     NSTimeInterval          _samePatientStudyGroupDatabaseModification;
     
     long					previousBonjourIndex;
@@ -494,6 +492,7 @@ extern NSString * const O2PasteboardTypeDatabaseObjectXIDs;
 - (NSArray *)studiesForDisplayOnlyThisPatientMatchingStudy:(id)study;
 - (NSArray *)relatedStudiesForStudy:(id)study;
 - (NSArray *)surgicalProcedureEventsForStudy:(id)study;
+- (void)surgicalProcedureRecordsDidChange;
 - (NSDictionary *)surgicalProcedureImportDatabasePaths;
 
 - (IBAction)showLogWindow: (id)sender;

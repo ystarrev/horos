@@ -75,7 +75,7 @@ static BOOL SurgicalProcedureSeriesMatches(DicomSeries *series)
            (series.seriesDescription.length && [series.seriesDescription caseInsensitiveCompare:SurgicalProcedureSeriesDescription] == NSOrderedSame);
 }
 
-static NSArray<NSDictionary<NSString *, id> *> *SurgicalProcedureDescriptorsForStudies(NSArray *studies)
+static NSArray<NSDictionary<NSString *, id> *> *SurgicalProcedureSourcesForStudies(NSArray *studies)
 {
     NSMutableArray<NSDictionary<NSString *, id> *> *descriptors = [NSMutableArray array];
     NSMutableSet<NSString *> *seenPaths = [NSMutableSet set];
@@ -97,15 +97,8 @@ static NSArray<NSDictionary<NSString *, id> *> *SurgicalProcedureDescriptorsForS
                     continue;
                 [seenPaths addObject:path];
 
-                NSString *recordJSON = [StructuredReportSupport surgicalProcedureRecordJSONForPath:path];
-                NSDictionary *record = SurgicalProcedureJSONObject(recordJSON);
-                NSString *eventID = SurgicalProcedureStringValue(record, SurgicalProcedurePayloadEventIDKey);
-                if (recordJSON.length == 0 || eventID.length == 0)
-                    continue;
-
-                NSMutableDictionary<NSString *, id> *descriptor = [NSMutableDictionary dictionaryWithObjectsAndKeys:
-                    recordJSON, SurgicalProcedurePayloadRecordJSONKey,
-                    eventID, SurgicalProcedurePayloadEventIDKey,
+                NSDictionary *descriptor = [NSDictionary dictionaryWithObjectsAndKeys:
+                    study.objectID, @"objectID",
                     path, @"path",
                     study.XID ?: @"", @"studyXID",
                     study.studyInstanceUID ?: @"", SurgicalProcedurePayloadStudyInstanceUIDKey,
@@ -117,6 +110,25 @@ static NSArray<NSDictionary<NSString *, id> *> *SurgicalProcedureDescriptorsForS
         }
     }
 
+    return descriptors;
+}
+
+// Import verification must read the actual file, never a cached index entry.
+static NSArray<NSDictionary<NSString *, id> *> *SurgicalProcedureDescriptorsForStudies(NSArray *studies)
+{
+    NSMutableArray *descriptors = [NSMutableArray array];
+    for (NSDictionary *source in SurgicalProcedureSourcesForStudies(studies))
+    {
+        NSString *json = [StructuredReportSupport surgicalProcedureRecordJSONForPath:source[@"path"]];
+        NSString *eventID = SurgicalProcedureStringValue(SurgicalProcedureJSONObject(json), SurgicalProcedurePayloadEventIDKey);
+        if (!eventID.length)
+            continue;
+        NSMutableDictionary *descriptor = [source mutableCopy];
+        [descriptor removeObjectForKey:@"objectID"];
+        descriptor[SurgicalProcedurePayloadRecordJSONKey] = json;
+        descriptor[SurgicalProcedurePayloadEventIDKey] = eventID;
+        [descriptors addObject:descriptor];
+    }
     return descriptors;
 }
 
@@ -171,6 +183,11 @@ didFailProvisionalNavigation:(WKNavigation *)navigation
 + (NSString *)surgicalProcedureSeriesDescription
 {
     return SurgicalProcedureSeriesDescription;
+}
+
++ (NSArray<NSDictionary<NSString *, id> *> *)surgicalProcedureSourcesForStudies:(NSArray *)studies
+{
+    return SurgicalProcedureSourcesForStudies(studies);
 }
 
 + (NSString *)surgicalProcedureRecordJSONForPath:(NSString *)path

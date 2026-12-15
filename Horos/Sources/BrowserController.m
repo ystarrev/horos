@@ -308,6 +308,12 @@ static CGFloat HorosDatabaseSidebarMaximumWidth(NSSplitView *split)
 }
 
 @interface BrowserController ()
+{
+    NSProgress *_surgeryIndexRequest;
+    SurgicalProcedureIndex *_surgeryIndex;
+    NSTimeInterval _surgeryIndexModification;
+    BOOL _surgeryIndexSoundex, _surgeryIndexFailed, _refreshAfterSurgeryIndex, _nameSearchPending;
+}
 
 - (int)findObjectOnContextQueue:(NSString *)request table:(NSString *)table execute:(NSString *)execute elements:(NSString **)elements;
 - (NSArray *)subSearchForComparativeStudiesOnContextQueue:(id)studySelectedID database:(DicomDatabase *)database;
@@ -356,7 +362,12 @@ static CGFloat HorosDatabaseSidebarMaximumWidth(NSSplitView *split)
 -(NSArray*)studiesMatchingSeriesDescriptionSearchInStudies:(NSArray*)studies;
 -(NSString*)samePatientMatchingStringValueForKey:(NSString*)key item:(id)item;
 -(NSPredicate*)directSamePatientStudiesPredicateForStudy:(id)study;
--(NSArray*)samePatientStudyGroupForStudy:(id)study database:(DicomDatabase*)database;
+-(NSArray*)studiesRelatedToAnyOf:(NSArray*)studies database:(DicomDatabase*)database;
+-(NSArray*)surgicalProcedureEventsForPatientStudies:(NSArray*)patientStudies;
+-(NSArray*)synchronousSurgeryEventsForStudies:(NSArray*)regularStudies;
+-(NSPredicate*)surgicalProcedureSeriesPredicate;
+-(void)invalidateSurgeryIndex;
+-(void)prepareSurgeryIndex;
 -(NSArray*)resolvedSamePatientStudyGroupForStudy:(id)study;
 -(NSPredicate*)resolvedSamePatientStudiesPredicateForStudy:(id)study;
 -(void)invalidateSamePatientStudyGroupCache;
@@ -1913,6 +1924,7 @@ static NSConditionLock *threadLock = nil;
     
     if (_database != db)
     {
+        [self invalidateSamePatientStudyGroupCache];
         [self cancelPendingDatabaseImportRefresh];
         @try
         {
@@ -2743,6 +2755,8 @@ static NSConditionLock *threadLock = nil;
     [[[sender menu] itemWithTag: [sender tag]] setState: NSControlStateValueOn];
     [toolbarSearchItem setLabel: [NSString stringWithFormat: NSLocalizedString(@"Search by %@", nil), [sender title]]];
     searchType = [sender tag];
+    // Patient Name already coalesces edits in setSearchString:.
+    searchField.sendsSearchStringImmediately = searchType == 0;
     
     //create new Filter Predicate when changing searchType ans set searchString to nil;
     [self setSearchString:nil];
@@ -3749,6 +3763,8 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
     [_originalOutlineStudies release];
     _originalOutlineStudies = originalOutlineViewArray ? [[NSSet alloc] initWithArray:originalOutlineViewArray] : nil;
 
+    _refreshAfterSurgeryIndex = NO;
+    [self prepareSurgeryIndex];
     outlineViewArray = [self arrayByPresentingSurgicalProcedureStudies:outlineViewArray
                                                               sortDescriptors:sortDescriptors
                                                                presentEvents:smartAlbumName == nil && [self seriesDescriptionSearchIsActive] == NO && [self selectedSeriesCollection] == nil];
@@ -3785,8 +3801,7 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
         description = [description stringByAppendingFormat: NSLocalizedString(@" / Result = %@ studies (%@ images)", nil), [decimalNumberFormatter stringForObjectValue:[NSNumber numberWithInt: [outlineViewArray count]]], [decimalNumberFormatter stringForObjectValue:[NSNumber numberWithInt:images]]];
 
     outlineViewArray = [outlineViewArray retain];
-    
-    
+
     [databaseOutline reloadData];
     [comparativeTable reloadData];
 
@@ -3825,6 +3840,8 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
     if( [outlineViewArray count] > 0)
         [[NSNotificationCenter defaultCenter] postNotificationName: NSOutlineViewSelectionDidChangeNotification  object:databaseOutline userInfo: nil];
     
+    if (_refreshAfterSurgeryIndex)
+        description = [description stringByAppendingString:NSLocalizedString(@" / Indexing surgeries...", nil)];
     NSString *buildTimestamp = [self databaseBuildTimestamp];
     if( description.length > 0)
         description = [description stringByAppendingFormat: @" / %@", buildTimestamp];
@@ -4757,8 +4774,6 @@ static BOOL HorosSeriesAnyPredicateFormat(NSPredicate *predicate, NSString **inn
     
     if( curSearchType == searchType && [curSearchString isEqualToString: _searchString]) // There was maybe other locks in the queue...
     {
-        NSLog( @"Search For %@: %@", [BrowserController stringForSearchType: curSearchType], curSearchString);
-        
         if( [curSearchString length] > 2 || (_searchString.length >= 2 && searchType == 5))
         {
             if( !searchForComparativeStudiesLock)
@@ -17403,7 +17418,8 @@ static volatile int numberOfThreadsForJPEG = 0;
     BOOL searchFieldIsBeingEdited = searchString != nil &&
         (firstResponder == searchField || firstResponder == [searchField currentEditor]);
 
-    if( searchFieldIsBeingEdited && searchString.length > 1)
+    _nameSearchPending = searchType == 0 && searchFieldIsBeingEdited && searchString.length > 0;
+    if( searchFieldIsBeingEdited && searchString.length > (searchType == 0 ? 0 : 1))
     {
         [self performSelector:@selector(applyPendingSearchString:)
                    withObject:nil
@@ -17416,6 +17432,7 @@ static volatile int numberOfThreadsForJPEG = 0;
 
 - (void)applyPendingSearchString:(id)sender
 {
+    _nameSearchPending = NO;
     self.distantSearchString = nil;
     self.distantSearchType = searchType;
     
@@ -17455,7 +17472,6 @@ static volatile int numberOfThreadsForJPEG = 0;
             distantSearchThread = nil;
         }
     }
-
 }
 
 - (IBAction)searchForCurrentPatient: (id)sender
@@ -17875,66 +17891,68 @@ static volatile int numberOfThreadsForJPEG = 0;
     return [NSCompoundPredicate orPredicateWithSubpredicates: samePatientPredicates];
 }
 
-- (NSArray *)samePatientStudyGroupForStudy:(id)study database:(DicomDatabase *)database
+- (NSArray *)patientPredicatesForStudies:(NSArray *)studies excludingFormats:(NSMutableSet *)processed
 {
-    if( study == nil || database == nil)
-        return [NSArray array];
-
-    study = [self studyForDisplayOnlyThisPatientItem:study];
-    if( [study isKindOfClass:[NSManagedObject class]] == NO)
-        return [NSArray arrayWithObject:study];
-
-    static const NSUInteger samePatientPredicateBatchSize = 64;
-
-    NSMutableOrderedSet *patientStudies = [NSMutableOrderedSet orderedSetWithObject:study];
-    NSMutableSet *processedPredicates = [NSMutableSet set];
-    NSArray *pendingStudies = [NSArray arrayWithObject:study];
-
-    while( pendingStudies.count)
+    NSMutableArray *predicates = [NSMutableArray array];
+    for (id study in studies)
     {
-        NSMutableArray *pendingPredicates = [NSMutableArray array];
-        for( id patientStudy in pendingStudies)
+        NSPredicate *predicate = [self directSamePatientStudiesPredicateForStudy:study];
+        NSString *key = predicate.predicateFormat;
+        if (predicate && ![processed containsObject:key])
         {
-            NSPredicate *predicate = [self directSamePatientStudiesPredicateForStudy:patientStudy];
-            if( predicate == nil)
-                continue;
-
-            NSString *predicateKey = predicate.predicateFormat;
-            if( [processedPredicates containsObject:predicateKey])
-                continue;
-            [processedPredicates addObject:predicateKey];
-            [pendingPredicates addObject:predicate];
+            [processed addObject:key];
+            [predicates addObject:predicate];
         }
+    }
+    return predicates;
+}
 
-        if( pendingPredicates.count == 0)
+static const NSUInteger HorosPatientPredicateBatchSize = 64;
+
+- (NSArray *)studiesMatchingPatientPredicates:(NSArray *)predicates
+                                  restrictedTo:(NSPredicate *)restriction
+                                      database:(DicomDatabase *)database
+{
+    NSMutableOrderedSet *matches = [NSMutableOrderedSet orderedSet];
+    for (NSUInteger index = 0; index < predicates.count; index += HorosPatientPredicateBatchSize)
+    {
+        NSRange range = NSMakeRange(index, MIN(HorosPatientPredicateBatchSize, predicates.count - index));
+        NSArray *batch = [predicates subarrayWithRange:range];
+        NSPredicate *patients = batch.count == 1 ? batch.firstObject : [NSCompoundPredicate orPredicateWithSubpredicates:batch];
+        NSPredicate *query = [NSCompoundPredicate andPredicateWithSubpredicates:@[patients, restriction]];
+        NSArray *results = [database objectsForEntity:database.studyEntity predicate:query];
+        if (results.count)
+            [matches addObjectsFromArray:results];
+    }
+    return matches.array;
+}
+
+// The union of the patient groups is sufficient for finding surgery rows.
+// Only imaging matches can introduce another identity in the next round.
+- (NSArray *)studiesRelatedToAnyOf:(NSArray *)studies database:(DicomDatabase *)database
+{
+    NSMutableOrderedSet *related = [NSMutableOrderedSet orderedSetWithArray:studies];
+    NSMutableSet *processed = [NSMutableSet set];
+    NSPredicate *imaging = [self nonSurgicalProcedureStudiesPredicate];
+    NSArray *pending = studies;
+    while (pending.count)
+    {
+        NSArray *predicates = [self patientPredicatesForStudies:pending excludingFormats:processed];
+        if (!predicates.count)
             break;
 
-        NSMutableOrderedSet *nextStudies = [NSMutableOrderedSet orderedSet];
-        for( NSUInteger predicateIndex = 0; predicateIndex < pendingPredicates.count; predicateIndex += samePatientPredicateBatchSize)
+        NSMutableArray *next = [NSMutableArray array];
+        for (id match in [self studiesMatchingPatientPredicates:predicates restrictedTo:imaging database:database])
         {
-            NSRange batchRange = NSMakeRange(predicateIndex, MIN(samePatientPredicateBatchSize, pendingPredicates.count - predicateIndex));
-            NSArray *predicateBatch = [pendingPredicates subarrayWithRange:batchRange];
-            NSPredicate *batchPredicate = predicateBatch.count == 1 ? [predicateBatch objectAtIndex:0] : [NSCompoundPredicate orPredicateWithSubpredicates:predicateBatch];
-
-            NSPredicate *visibleStudyPredicate = [NSCompoundPredicate andPredicateWithSubpredicates:@[
-                batchPredicate,
-                [self nonSurgicalProcedureStudiesPredicate]
-            ]];
-            NSArray *directMatches = [database objectsForEntity:database.studyEntity predicate:visibleStudyPredicate];
-            for( id directMatch in directMatches)
+            if (![related containsObject:match])
             {
-                if( directMatch && [patientStudies containsObject:directMatch] == NO)
-                {
-                    [patientStudies addObject:directMatch];
-                    [nextStudies addObject:directMatch];
-                }
+                [related addObject:match];
+                [next addObject:match];
             }
         }
-
-        pendingStudies = nextStudies.array;
+        pending = next;
     }
-
-    return [patientStudies array];
+    return related.array;
 }
 
 - (NSPredicate *)samePatientStudiesPredicateForStudy:(id)study
@@ -17944,8 +17962,7 @@ static volatile int numberOfThreadsForJPEG = 0;
 
 - (void)invalidateSamePatientStudyGroupCache
 {
-    [_surgerySearchEvents release];
-    _surgerySearchEvents = nil;
+    [self invalidateSurgeryIndex];
     [_samePatientStudyGroupCache release];
     _samePatientStudyGroupCache = nil;
     _samePatientStudyGroupDatabaseModification = 0;
@@ -17985,56 +18002,7 @@ static volatile int numberOfThreadsForJPEG = 0;
     if( seedStudies.count < 2)
         return;
 
-    static const NSUInteger samePatientPredicateBatchSize = 64;
-    NSMutableOrderedSet *candidateStudies = [NSMutableOrderedSet orderedSetWithOrderedSet:seedStudies];
-    NSMutableSet *processedPredicateFormats = [NSMutableSet set];
-    NSArray *pendingStudies = seedStudies.array;
-
-    // Resolve the union of every requested patient group in a few batched
-    // store queries. Further rounds preserve the existing transitive matching.
-    while( pendingStudies.count)
-    {
-        NSMutableArray *pendingPredicates = [NSMutableArray array];
-        for( id study in pendingStudies)
-        {
-            NSPredicate *predicate = [self directSamePatientStudiesPredicateForStudy:study];
-            NSString *predicateFormat = predicate.predicateFormat;
-            if( predicate && [processedPredicateFormats containsObject:predicateFormat] == NO)
-            {
-                [processedPredicateFormats addObject:predicateFormat];
-                [pendingPredicates addObject:predicate];
-            }
-        }
-
-        if( pendingPredicates.count == 0)
-            break;
-
-        NSMutableOrderedSet *nextStudies = [NSMutableOrderedSet orderedSet];
-        for( NSUInteger predicateIndex = 0; predicateIndex < pendingPredicates.count; predicateIndex += samePatientPredicateBatchSize)
-        {
-            NSRange batchRange = NSMakeRange(predicateIndex, MIN(samePatientPredicateBatchSize, pendingPredicates.count - predicateIndex));
-            NSArray *predicateBatch = [pendingPredicates subarrayWithRange:batchRange];
-            NSPredicate *batchPredicate = predicateBatch.count == 1
-                ? [predicateBatch objectAtIndex:0]
-                : [NSCompoundPredicate orPredicateWithSubpredicates:predicateBatch];
-            NSPredicate *visibleStudyPredicate = [NSCompoundPredicate andPredicateWithSubpredicates:@[
-                batchPredicate,
-                [self nonSurgicalProcedureStudiesPredicate]
-            ]];
-
-            for( id match in [self.database objectsForEntity:self.database.studyEntity predicate:visibleStudyPredicate])
-            {
-                if( match && [candidateStudies containsObject:match] == NO)
-                {
-                    [candidateStudies addObject:match];
-                    [nextStudies addObject:match];
-                }
-            }
-        }
-        pendingStudies = nextStudies.array;
-    }
-
-    NSArray *candidates = candidateStudies.array;
+    NSArray *candidates = [self studiesRelatedToAnyOf:seedStudies.array database:self.database];
     for( NSManagedObject *seedStudy in seedStudies)
     {
         if( [_samePatientStudyGroupCache objectForKey:seedStudy.objectID])
@@ -18099,7 +18067,7 @@ static volatile int numberOfThreadsForJPEG = 0;
             return cachedPatientStudies;
     }
 
-    NSArray *patientStudies = [self samePatientStudyGroupForStudy:study database:database];
+    NSArray *patientStudies = [self studiesRelatedToAnyOf:@[study] database:database];
     if( mayUseCache)
     {
         if( _samePatientStudyGroupCache == nil)
@@ -18202,33 +18170,93 @@ static volatile int numberOfThreadsForJPEG = 0;
     return visibleItems;
 }
 
+- (void)surgicalProcedureRecordsDidChange
+{
+    [self invalidateSamePatientStudyGroupCache];
+    [self outlineViewRefresh];
+}
+
+- (void)invalidateSurgeryIndex
+{
+    [_surgeryIndexRequest cancel];
+    [_surgeryIndexRequest release];
+    _surgeryIndexRequest = nil;
+    [_surgeryIndex release];
+    _surgeryIndex = nil;
+    _surgeryIndexFailed = NO;
+}
+
+- (void)prepareSurgeryIndex
+{
+    DicomDatabase *database = _database;
+    if (!database.isLocal || !database.baseDirPath.length || !database.managedObjectContext.persistentStoreCoordinator)
+        return;
+
+    NSTimeInterval modification = database.timeOfLastModification;
+    BOOL soundex = [[NSUserDefaults standardUserDefaults] boolForKey:@"useSoundexForName"];
+    if ((_surgeryIndex || _surgeryIndexRequest || _surgeryIndexFailed) &&
+        _surgeryIndexModification == modification && _surgeryIndexSoundex == soundex)
+        return;
+
+    [self invalidateSurgeryIndex];
+    _surgeryIndexModification = modification;
+    _surgeryIndexSoundex = soundex;
+    NSProgress *request = [NSProgress discreteProgressWithTotalUnitCount:1];
+    _surgeryIndexRequest = [request retain];
+    NSString *directory = database.isReadOnly ? nil : database.baseDirPath;
+    N2ManagedObjectContext *context = [[[N2ManagedObjectContext alloc] initWithDatabase:database
+        concurrencyType:NSPrivateQueueConcurrencyType] autorelease];
+    context.undoManager = nil;
+    context.persistentStoreCoordinator = database.managedObjectContext.persistentStoreCoordinator;
+    [context performBlock:^{
+        SurgicalProcedureIndex *index = [SurgicalProcedureIndex indexInContext:context directory:directory request:request];
+        if (request.cancelled)
+            return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_surgeryIndexRequest != request || database != self->_database)
+                return;
+            [self->_surgeryIndexRequest release];
+            self->_surgeryIndexRequest = nil;
+            if (modification != database.timeOfLastModification ||
+                soundex != [[NSUserDefaults standardUserDefaults] boolForKey:@"useSoundexForName"])
+            {
+                [self prepareSurgeryIndex];
+                return;
+            }
+
+            self->_surgeryIndex = [index retain];
+            self->_surgeryIndexFailed = index == nil;
+            if (self->_refreshAfterSurgeryIndex && !self->_nameSearchPending)
+                [self outlineViewRefresh];
+        });
+    }];
+}
+
+- (NSArray *)indexedSurgeryEventsForStudies:(NSArray *)studies
+{
+    return [_surgeryIndex linkedEventsForStudyIDs:[studies valueForKey:@"objectID"]
+        matching:^NSPredicate *(NSDictionary *identity) {
+            return [self directSamePatientStudiesPredicateForStudy:identity];
+        }];
+}
+
 - (NSArray *)arrayByPresentingSurgicalProcedureStudies:(NSArray *)items
                                        sortDescriptors:(NSArray *)sortDescriptors
                                         presentEvents:(BOOL)presentEvents
 {
     if (searchType == HorosSurgerySearchType)
     {
-        NSTimeInterval modification = self.database.timeOfLastModification;
-        if (_surgerySearchEvents == nil || modification != _surgerySearchDatabaseModification)
+        if (_surgeryIndexRequest)
         {
-            [_surgerySearchEvents release];
-            _surgerySearchEvents = [[NSMutableDictionary alloc] init];
-            _surgerySearchDatabaseModification = modification;
+            _refreshAfterSurgeryIndex = YES;
+            return @[];
         }
-        NSMutableArray *events = [NSMutableArray array];
+        NSMutableArray *studies = [NSMutableArray array];
         for (id study in items)
-        {
-            if (![self isSurgicalProcedureStudy:study])
-                continue;
-            NSString *key = [study XID];
-            NSArray *studyEvents = [_surgerySearchEvents objectForKey:key];
-            if (studyEvents == nil)
-            {
-                studyEvents = [SurgicalProcedureTimelineStore eventsForSurgicalProcedureStudies:@[study]];
-                [_surgerySearchEvents setObject:studyEvents forKey:key];
-            }
-            [events addObjectsFromArray:studyEvents];
-        }
+            if ([self isSurgicalProcedureStudy:study])
+                [studies addObject:study];
+        NSArray *events = _surgeryIndex ? [_surgeryIndex eventsForStudyIDs:[studies valueForKey:@"objectID"]]
+                                        : [SurgicalProcedureTimelineStore eventsForSurgicalProcedureStudies:studies];
         return [[SurgicalProcedureTimelineStore events:events matchingWords:_searchString ?: @""]
             sortedArrayUsingDescriptors:sortDescriptors];
     }
@@ -18249,49 +18277,69 @@ static volatile int numberOfThreadsForJPEG = 0;
     // thousands of entries to the unfiltered database view.
     if( presentEvents == NO || items.count > 500)
         return regularStudies;
+    if (_surgeryIndexRequest)
+    {
+        _refreshAfterSurgeryIndex = YES;
+        return regularStudies;
+    }
 
     if( regularStudies.count == 0)
     {
-        NSArray *procedureEvents = [SurgicalProcedureTimelineStore eventsForSurgicalProcedureStudies:procedureStudies];
+        NSArray *procedureEvents = _surgeryIndex ? [_surgeryIndex eventsForStudyIDs:[procedureStudies valueForKey:@"objectID"]]
+                                                 : [SurgicalProcedureTimelineStore eventsForSurgicalProcedureStudies:procedureStudies];
         return [procedureEvents sortedArrayUsingDescriptors:sortDescriptors];
     }
 
-    // A patient search, album, modality filter, or date filter may omit the
-    // backing SR study. Resolve each patient group represented by this small
-    // result set and use the same patient-linked lookup as the Metal Planar
-    // scout. Historical patient IDs can create more than one group, so merge
-    // and deduplicate their procedure events rather than rejecting them all.
-    NSMutableArray *procedureEvents = [NSMutableArray array];
-    NSMutableSet *processedStudyIDs = [NSMutableSet set];
-    NSMutableSet *procedureEventIDs = [NSMutableSet set];
-    for( id referenceStudy in regularStudies)
-    {
-        if( [referenceStudy isDistant] || [[referenceStudy valueForKey:@"type"] isEqualToString:@"Study"] == NO)
-            return regularStudies;
-
-        NSManagedObjectID *referenceID = [referenceStudy isKindOfClass:[NSManagedObject class]]
-            ? [(NSManagedObject *)referenceStudy objectID] : nil;
-        if( referenceID && [processedStudyIDs containsObject:referenceID])
-            continue;
-
-        NSArray *patientStudies = [self resolvedSamePatientStudyGroupForStudy:referenceStudy];
-        for( id patientStudy in patientStudies)
-            if( [patientStudy isKindOfClass:[NSManagedObject class]])
-                [processedStudyIDs addObject:[(NSManagedObject *)patientStudy objectID]];
-
-        for( SurgicalProcedureEvent *event in [self surgicalProcedureEventsForStudy:referenceStudy])
-        {
-            if( event.identifier.length && [procedureEventIDs containsObject:event.identifier] == NO)
-            {
-                [procedureEventIDs addObject:event.identifier];
-                [procedureEvents addObject:event];
-            }
-        }
-    }
-    if( procedureEvents.count == 0)
+    if (!_database.isLocal || !_database.baseDirPath.length)
         return regularStudies;
 
+    for (DicomStudy *study in regularStudies)
+    {
+        if (![study isKindOfClass:[DicomStudy class]] || study.isDistant)
+            return regularStudies;
+    }
+
+    NSArray *events = _surgeryIndex ? [self indexedSurgeryEventsForStudies:regularStudies]
+                                    : [self synchronousSurgeryEventsForStudies:regularStudies];
+    if (!events.count)
+        return regularStudies;
+    NSMutableArray *procedureEvents = [NSMutableArray array];
+    NSMutableSet *procedureEventIDs = [NSMutableSet set];
+    for (SurgicalProcedureEvent *event in events)
+    {
+        if (event.identifier.length && ![procedureEventIDs containsObject:event.identifier])
+        {
+            [procedureEventIDs addObject:event.identifier];
+            [procedureEvents addObject:event];
+        }
+    }
     return [[regularStudies arrayByAddingObjectsFromArray:procedureEvents] sortedArrayUsingDescriptors:sortDescriptors];
+}
+
+- (NSArray *)synchronousSurgeryEventsForStudies:(NSArray *)regularStudies
+{
+    // Reuse groups already resolved for the outline. For a broad search we only
+    // need the union, not a separate transitive search and SR fetch per patient.
+    BOOL cacheIsCurrent = _samePatientStudyGroupCache &&
+        _samePatientStudyGroupDatabaseModification == _database.timeOfLastModification;
+    NSMutableOrderedSet *patientStudies = [NSMutableOrderedSet orderedSet];
+    NSMutableArray *unresolved = [NSMutableArray array];
+    for (DicomStudy *study in regularStudies)
+    {
+        NSArray *cached = cacheIsCurrent && study.managedObjectContext == _database.managedObjectContext
+            ? [_samePatientStudyGroupCache objectForKey:study.objectID] : nil;
+        if (cached)
+            [patientStudies addObjectsFromArray:cached];
+        else
+            [unresolved addObject:study];
+    }
+
+    if (unresolved.count == 1)
+        [patientStudies addObjectsFromArray:[self resolvedSamePatientStudyGroupForStudy:unresolved.firstObject]];
+    else if (unresolved.count > 1)
+        [patientStudies addObjectsFromArray:[self studiesRelatedToAnyOf:unresolved database:_database]];
+
+    return [self surgicalProcedureEventsForPatientStudies:patientStudies.array];
 }
 
 - (NSPredicate *)nonSurgicalProcedureStudiesPredicate
@@ -18313,44 +18361,36 @@ static volatile int numberOfThreadsForJPEG = 0;
 
 - (NSArray *)surgicalProcedureEventsForStudy:(id)study
 {
-    if( study == nil || _database.isLocal == NO || _database.baseDirPath.length == 0)
-        return [NSArray array];
+    if (study == nil || !_database.isLocal || !_database.baseDirPath.length)
+        return @[];
 
-    NSArray *patientStudies = [self resolvedSamePatientStudyGroupForStudy:study];
-    NSMutableArray *patientPredicates = [NSMutableArray arrayWithCapacity:patientStudies.count];
-    NSMutableSet *patientPredicateFormats = [NSMutableSet setWithCapacity:patientStudies.count];
-    for( id patientStudy in patientStudies)
+    if ([NSThread isMainThread] && [study isKindOfClass:[DicomStudy class]] &&
+        [study managedObjectContext] == _database.managedObjectContext)
     {
-        NSPredicate *predicate = [self directSamePatientStudiesPredicateForStudy:patientStudy];
-        NSString *predicateFormat = predicate.predicateFormat;
-        if( predicate && [patientPredicateFormats containsObject:predicateFormat] == NO)
-        {
-            [patientPredicates addObject:predicate];
-            [patientPredicateFormats addObject:predicateFormat];
-        }
+        [self prepareSurgeryIndex];
+        if (_surgeryIndex)
+            return [self indexedSurgeryEventsForStudies:@[study]];
     }
+    return [self surgicalProcedureEventsForPatientStudies:[self resolvedSamePatientStudyGroupForStudy:study]];
+}
 
-    if( patientPredicates.count == 0)
-        return [NSArray array];
+- (NSArray *)surgicalProcedureEventsForPatientStudies:(NSArray *)patientStudies
+{
+    NSArray *predicates = [self patientPredicatesForStudies:patientStudies excludingFormats:[NSMutableSet set]];
+    if (!predicates.count)
+        return @[];
 
-    NSPredicate *patientPredicate = patientPredicates.count == 1
-        ? [patientPredicates objectAtIndex:0]
-        : [NSCompoundPredicate orPredicateWithSubpredicates:patientPredicates];
-    NSPredicate *surgicalProcedurePredicate = [NSPredicate predicateWithFormat:
+    NSPredicate *surgery = [self surgicalProcedureSeriesPredicate];
+    NSArray *studies = [self studiesMatchingPatientPredicates:predicates restrictedTo:surgery database:_database];
+    return [SurgicalProcedureTimelineStore eventsForSurgicalProcedureStudies:studies];
+}
+
+- (NSPredicate *)surgicalProcedureSeriesPredicate
+{
+    return [NSPredicate predicateWithFormat:
         @"ANY series.name ==[cd] %@ OR ANY series.seriesDescription ==[cd] %@",
         [StructuredReportSupport surgicalProcedureSeriesDescription],
         [StructuredReportSupport surgicalProcedureSeriesDescription]];
-    NSPredicate *matchingProcedurePredicate = [NSCompoundPredicate andPredicateWithSubpredicates:@[
-        patientPredicate,
-        surgicalProcedurePredicate
-    ]];
-    NSArray *surgicalProcedureStudies = [_database objectsForEntity:_database.studyEntity
-                                                           predicate:matchingProcedurePredicate];
-    NSArray *events = [SurgicalProcedureTimelineStore eventsForSurgicalProcedureStudies:surgicalProcedureStudies];
-    if( events.count == 0)
-        return events;
-
-    return events;
 }
 
 - (BOOL)searchIncludesSeriesDescriptions

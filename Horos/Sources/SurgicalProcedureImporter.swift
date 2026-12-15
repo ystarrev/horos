@@ -1139,11 +1139,12 @@ final class SurgicalProcedureImportController: NSObject {
             }
             progress.stopAnimation(nil)
             isCommitting = false
+            // A partial import or rollback can also change which SRs are present.
+            browser?.surgicalProcedureRecordsDidChange()
             switch outcome {
             case .success(let summary):
                 previewWindow?.close()
                 previewWindow = nil
-                _ = browser?.outlineViewRefresh()
                 presentMessage(
                     title: "Surgical Procedure Import Complete",
                     message: "Added \(summary.inserted) and updated \(summary.updated) surgical procedure SR record\(summary.inserted + summary.updated == 1 ? "" : "s").",

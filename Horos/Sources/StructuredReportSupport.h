@@ -7,7 +7,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable NSString *)htmlStringForPath:(NSString *)path;
 + (NSString *)surgicalProcedureStudyDescription;
 + (NSString *)surgicalProcedureSeriesDescription;
-+ (nullable NSString *)surgicalProcedureRecordJSONForPath:(NSString *)path;
++ (nullable NSString *)surgicalProcedureRecordJSONForPath:(NSString *)path
+    NS_SWIFT_NAME(surgicalProcedureRecordJSON(forPath:));
++ (NSArray<NSDictionary<NSString *, id> *> *)surgicalProcedureSourcesForStudies:(NSArray *)studies
+    NS_SWIFT_NAME(surgicalProcedureSources(studies:));
 + (BOOL)writeSurgicalProcedureRecordJSON:(NSString *)recordJSON
                                   toPath:(NSString *)path
                            sopInstanceUID:(NSString *)sopInstanceUID

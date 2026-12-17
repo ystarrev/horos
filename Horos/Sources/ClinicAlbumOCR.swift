@@ -1,10 +1,17 @@
 import Foundation
 import CoreGraphics
+import CoreText
 import ImageIO
 import Vision
 
 enum ClinicAlbumOCR {
-    private static let queue = DispatchQueue(label: "org.horosproject.clinic-ocr", qos: .userInitiated)
+    // Serialize Vision requests, but only give interactive imports user-initiated priority.
+    private static let queue = DispatchQueue(label: "org.horosproject.clinic-ocr")
+    private static let warmup = Warmup(
+        build: ProcessInfo.processInfo.operatingSystemVersionString,
+        marker: URL.cachesDirectory.appending(path: Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName,
+                                             directoryHint: .isDirectory)
+            .appending(path: "ClinicAlbumOCR.warmed"))
 
     enum Failure: LocalizedError {
         case invalidImage
@@ -20,15 +27,73 @@ enum ClinicAlbumOCR {
         }
     }
 
+    private static func accurateRequest() -> VNRecognizeTextRequest {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        request.recognitionLanguages = ["en-US"]
+        request.automaticallyDetectsLanguage = false
+        return request
+    }
+
+    static func enqueueWarmup() {
+        queue.async(qos: .utility, flags: .enforceQoS) {
+            autoreleasepool { warmup.runIfNeeded() }
+        }
+    }
+
+    struct Warmup {
+        let build: String
+        let marker: URL
+
+        var completed: Bool {
+            (try? String(contentsOf: marker, encoding: .utf8)) == build
+        }
+
+        func recordSuccess() {
+            try? FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? build.write(to: marker, atomically: true, encoding: .utf8)
+        }
+
+        // A blank image may only exercise detection, not the Latin text recognizer.
+        func runIfNeeded(perform: (CGImage, VNRecognizeTextRequest) throws -> Bool = { image, request in
+            try VNImageRequestHandler(cgImage: image).perform([request])
+            return request.results?.isEmpty == false
+        }) {
+            guard !completed,
+                  let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: nil, width: 380, height: 160, bitsPerComponent: 8,
+                                          bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+            else { return }
+            context.setFillColor(gray: 1, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: context.width, height: context.height))
+            let attributes: [NSAttributedString.Key: Any] = [
+                .init(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica" as CFString, 30, nil),
+                .init(kCTForegroundColorAttributeName as String): CGColor(gray: 0, alpha: 1)
+            ]
+            for (index, name) in ["Example, Alice", "Sample, Bob"].enumerated() {
+                context.textPosition = CGPoint(x: 24, y: 100 - 56 * index)
+                CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: name, attributes: attributes)), context)
+            }
+            guard let image = context.makeImage() else { return }
+            // Best effort only. A failed warm-up must not disable a real import.
+            if (try? perform(image, ClinicAlbumOCR.accurateRequest())) == true {
+                recordSuccess()
+            }
+        }
+    }
+
     static func recognize(_ data: Data) async throws -> [ClinicName] {
         let job = Job()
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             let names = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[ClinicName], Error>) in
                 // A closed preview must finish cancelling before another request starts.
-                queue.async {
+                queue.async(qos: .userInitiated) {
                     do {
                         let names = try autoreleasepool { try job.recognize(data) }
+                        // A real import may have finished before the delayed warm-up.
+                        if !names.isEmpty, !warmup.completed { warmup.recordSuccess() }
                         continuation.resume(returning: names)
                     } catch {
                         continuation.resume(throwing: error)
@@ -64,19 +129,11 @@ enum ClinicAlbumOCR {
                 try VNImageRequestHandler(cgImage: image).perform([request])
             }) throws -> [ClinicName] {
             try checkCancellation()
-            let start = ProcessInfo.processInfo.systemUptime
             let image = try ClinicAlbumOCR.preparedImage(data)
-            let prepared = ProcessInfo.processInfo.systemUptime
-            for cpuOnly in [true, false] {
+            for cpuOnly in [false, true] {
                 try checkCancellation()
-                let mode = cpuOnly ? "CPU" : "automatic"
-                let attempt = ProcessInfo.processInfo.systemUptime
                 do {
-                    let request = VNRecognizeTextRequest()
-                    request.recognitionLevel = .accurate
-                    request.usesLanguageCorrection = false
-                    request.recognitionLanguages = ["en-US"]
-                    request.automaticallyDetectsLanguage = false
+                    let request = ClinicAlbumOCR.accurateRequest()
                     try lock.withLock {
                         if cancelled { throw CancellationError() }
                         activeRequest = request
@@ -94,21 +151,12 @@ enum ClinicAlbumOCR {
                     try checkCancellation()
                     try perform(image, request)
                     try checkCancellation()
-                    let observations = request.results ?? []
-                    let names = ClinicAlbumOCR.recognizedNames(observations)
-                    NSLog("CLINICALBUM mode=VN-accurate-%@ prepare=%.0fms OCR=%.0fms observations=%ld names=%ld pixels=%ldx%ld",
-                          mode, (prepared - start) * 1000, (ProcessInfo.processInfo.systemUptime - attempt) * 1000,
-                          observations.count, names.count, image.width, image.height)
-                    return names
+                    return ClinicAlbumOCR.recognizedNames(request.results ?? [])
                 } catch {
                     try checkCancellation()
                     if error is CancellationError { throw error }
-                    let failure = error as NSError
-                    NSLog("CLINICALBUM OCR failed mode=%@ domain=%@ code=%ld elapsed=%.0fms",
-                          mode, failure.domain, failure.code, (ProcessInfo.processInfo.systemUptime - attempt) * 1000)
-                    // Retry only reader initialization failures, with a fresh request
-                    // and Vision choosing the compute device. Keep accurate recognition.
-                    if cpuOnly && ClinicAlbumOCR.isReaderInitializationFailure(failure) { continue }
+                    // Let Vision choose hardware first. Retry only a reader initialization failure on CPU.
+                    if !cpuOnly && ClinicAlbumOCR.isReaderInitializationFailure(error as NSError) { continue }
                     throw Failure.recognitionFailed
                 }
             }

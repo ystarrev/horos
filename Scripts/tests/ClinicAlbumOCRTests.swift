@@ -37,7 +37,47 @@ enum ClinicAlbumOCRTests {
         return data as Data
     }
 
+    static func testWarmup() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let marker = directory.appending(path: "warmup")
+        let first = ClinicAlbumOCR.Warmup(build: "build1", marker: marker)
+        first.runIfNeeded { _, _ in throw NSError(domain: "TextRecognition.CRImageReaderError", code: 1) }
+        precondition(!FileManager.default.fileExists(atPath: marker.path))
+        first.runIfNeeded { _, _ in false }
+        precondition(!FileManager.default.fileExists(atPath: marker.path))
+
+        var attempts = 0
+        func perform(_ image: CGImage, _ request: VNRecognizeTextRequest) throws -> Bool {
+            attempts += 1
+            precondition(image.width > 0 && image.height > 0)
+            precondition(request.recognitionLevel == .accurate && !request.usesLanguageCorrection)
+            precondition(request.recognitionLanguages == ["en-US"] && !request.automaticallyDetectsLanguage)
+            for stage in try request.supportedComputeStageDevices.keys {
+                precondition(request.computeDevice(for: stage) == nil)
+            }
+            return true
+        }
+        first.runIfNeeded(perform: perform)
+        ClinicAlbumOCR.Warmup(build: "build1", marker: marker).runIfNeeded(perform: perform)
+        precondition(attempts == 1)
+        let updated = ClinicAlbumOCR.Warmup(build: "build2", marker: marker)
+        updated.runIfNeeded(perform: perform)
+        precondition(attempts == 2)
+        try FileManager.default.removeItem(at: marker)
+        updated.recordSuccess() // A real import completed before the delayed job.
+        updated.runIfNeeded(perform: perform)
+        precondition(attempts == 2)
+        if CommandLine.arguments.contains("--vision") {
+            let live = ClinicAlbumOCR.Warmup(build: "synthetic", marker: marker)
+            live.runIfNeeded()
+            let recorded = try String(contentsOf: marker, encoding: .utf8)
+            precondition(recorded == "synthetic")
+        }
+    }
+
     static func main() async throws {
+        try testWarmup()
         let data = png(image())
         let prepared = try ClinicAlbumOCR.preparedImage(data)
         precondition(prepared.width == 640 && prepared.height == 240)
@@ -69,7 +109,11 @@ enum ClinicAlbumOCRTests {
                 precondition(request.recognitionLevel == .accurate)
                 precondition(request.recognitionLanguages == ["en-US"] && !request.usesLanguageCorrection)
                 for stage in try request.supportedComputeStageDevices.keys {
-                    precondition((request.computeDevice(for: stage) != nil) == attempts.isEmpty)
+                    if attempts.isEmpty {
+                        precondition(request.computeDevice(for: stage) == nil)
+                    } else {
+                        guard case .cpu? = request.computeDevice(for: stage) else { preconditionFailure("Expected CPU retry") }
+                    }
                 }
                 attempts.append(request)
                 if attempts.count == 1 { throw error }

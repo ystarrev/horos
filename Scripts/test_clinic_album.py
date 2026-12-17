@@ -33,14 +33,26 @@ class ClinicAlbumIntegrationTests(unittest.TestCase):
         self.assertIn("job.cancel()", OCR)
         self.assertIn("request?.cancel()", OCR)
         self.assertIn("VNImageRequestHandler(cgImage: image).perform([request])", OCR)
-        self.assertIn("ClinicAlbumOCR.recognizedNames(observations)", OCR)
-        self.assertIn("observations=%ld names=%ld", OCR)
+        self.assertIn("ClinicAlbumOCR.recognizedNames(request.results ?? [])", OCR)
 
-    def test_accurate_ocr_uses_supported_cpu_devices(self):
+    def test_warmup_is_delayed_and_off_the_main_thread(self):
+        app = (ROOT / "Horos/Sources/AppController.m").read_text()
+        launch = app.split("- (void) applicationDidFinishLaunching:", 1)[1].split("- (void) checkForOsirixMimeType", 1)[0]
+        self.assertGreater(launch.index("[ClinicAlbumImportController scheduleOCRWarmup]"), launch.index("showWindow: self"))
+        schedule = CONTROLLER.split("class func scheduleOCRWarmup()", 1)[1].split("@objc private func importClipboard", 1)[0]
+        self.assertLess(schedule.index("Task.sleep"), schedule.index("ClinicAlbumOCR.enqueueWarmup()"))
+        self.assertIn("NSApplication.didBecomeActiveNotification", schedule)
+        self.assertIn("queue.async(qos: .utility, flags: .enforceQoS)", OCR)
+        self.assertIn("queue.async(qos: .userInitiated)", OCR)
+        self.assertIn("if !names.isEmpty, !warmup.completed { warmup.recordSuccess() }", OCR)
+        self.assertNotIn("NSPasteboard", schedule + OCR)
+
+    def test_accurate_ocr_uses_cpu_only_on_reader_failure(self):
+        self.assertIn("for cpuOnly in [false, true]", OCR)
         self.assertIn("try request.supportedComputeStageDevices", OCR)
         self.assertIn("if case .cpu = $0", OCR)
         self.assertIn("request.setComputeDevice(cpu, for: stage)", OCR)
-        self.assertIn("if cpuOnly && ClinicAlbumOCR.isReaderInitializationFailure(failure)", OCR)
+        self.assertIn("if !cpuOnly && ClinicAlbumOCR.isReaderInitializationFailure(error as NSError)", OCR)
         self.assertNotIn("request.usesCPUOnly", OCR)
 
     def test_failed_ocr_does_not_leave_preview_loading(self):

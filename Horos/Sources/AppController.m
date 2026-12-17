@@ -2426,7 +2426,9 @@ static BOOL initialized = NO;
         
         [[QueryController currentQueryController] showWindow: self];
     }
-    
+
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"hideListenerError"])
+        [ClinicAlbumImportController scheduleOCRWarmup];
 }
 
 - (void) checkForOsirixMimeType

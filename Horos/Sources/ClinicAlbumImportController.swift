@@ -174,6 +174,23 @@ final class ClinicAlbumImportController: NSObject {
         menu.addItem(item)
     }
 
+    @objc class func scheduleOCRWarmup() {
+        Task {
+            do {
+                try await Task.sleep(for: .seconds(15))
+            } catch {
+                return
+            }
+            if !NSApp.isActive {
+                let activation = NotificationCenter.default.notifications(
+                    named: NSApplication.didBecomeActiveNotification, object: NSApp)
+                for await _ in activation { break }
+            }
+            guard !Task.isCancelled else { return }
+            ClinicAlbumOCR.enqueueWarmup()
+        }
+    }
+
     @objc private func importClipboard(_ sender: Any?) {
         if let window = preview?.window, window.isVisible {
             window.makeKeyAndOrderFront(nil)
@@ -360,9 +377,7 @@ private final class ClinicAlbumReviewController: NSWindowController, NSWindowDel
         status.stringValue = "Recognizing patient names..."
         task = Task { [weak self] in
             do {
-                let start = ProcessInfo.processInfo.systemUptime
                 let names = try await ClinicAlbumOCR.recognize(data)
-                let recognized = ProcessInfo.processInfo.systemUptime
                 guard !Task.isCancelled, let self, let browser = self.browser else { return }
                 self.rows = names.map { Row(source: $0, query: $0.searchQuery, studies: [], included: false) }
                 for index in self.rows.indices {
@@ -377,8 +392,6 @@ private final class ClinicAlbumReviewController: NSWindowController, NSWindowDel
                 self.add.isEnabled = true
                 self.table.reloadData()
                 self.updateStatus()
-                NSLog("CLINICALBUM OCR=%.0fms matching=%.0fms rows=%ld studies=%ld", (recognized - start) * 1000,
-                      (ProcessInfo.processInfo.systemUptime - recognized) * 1000, names.count, self.selectedStudies.count)
                 if names.isEmpty {
                     ClinicAlbumImportController.showError("No patient names were recognized in the clipboard image.", window: self.window)
                 }

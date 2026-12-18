@@ -309,6 +309,10 @@ static BOOL DCMNetServiceHostIsLocal(NSString *host)
 		[s setObject:description forKey:@"Description"];
 
     NSString *aeTitle = DCMNetServiceTXTString(dict, @"AETitle");
+    // IsiX publishes its called AE title as "ae". The Bonjour display
+    // name may be longer than the DICOM AE title limit.
+    if (![aeTitle length])
+        aeTitle = DCMNetServiceTXTString(dict, @"ae");
     if( [aeTitle length])
         [s setObject:aeTitle forKey:@"AETitle"];
 

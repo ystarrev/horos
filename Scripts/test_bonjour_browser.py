@@ -19,6 +19,18 @@ APP = (SOURCES / "AppController.m").read_text()
 
 
 class BonjourBrowserTests(unittest.TestCase):
+    def test_isix_called_title_and_duplicate_discovery_events(self):
+        parser = QUERY.split("DICOMNodeInfoFromTXTRecordData:(NSData*)data", 1)[1]
+        self.assertLess(parser.index('DCMNetServiceTXTString(dict, @"AETitle")'),
+                        parser.index('DCMNetServiceTXTString(dict, @"ae")'))
+        self.assertLess(parser.index('DCMNetServiceTXTString(dict, @"ae")'),
+                        parser.index('[s setObject:aeTitle forKey:@"AETitle"]'))
+        self.assertIn("now - lastProbe.doubleValue < HorosBonjourHeartbeatTimeout", SOURCE_LIST)
+        self.assertIn("![probeInfo isEqual:[helper _bonjourHeartbeatProbeInfoForSource:source]]", SOURCE_LIST)
+        resolved = SOURCE_LIST.split("-(void)netServiceDidResolveAddress:", 1)[1]
+        self.assertLess(resolved.index(">= HorosBonjourHeartbeatFailureLimit"),
+                        resolved.index("[_browser.sources addObject:source]"))
+
     def test_sources_and_query_use_the_same_network_browser(self):
         self.assertEqual(SOURCE_LIST.count("[[HorosBonjourBrowser alloc] init]"), 3)
         self.assertEqual(QUERY.count("[[HorosBonjourBrowser alloc] init]"), 1)

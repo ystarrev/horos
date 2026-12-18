@@ -227,6 +227,7 @@ static NSString* HorosPeerUIDFromDictionary(NSDictionary *dictionary)
     NSTimer *_bonjourHeartbeatTimer;
     NSOperationQueue *_bonjourHeartbeatQueue;
     NSMutableDictionary *_bonjourHeartbeatFailureCounts;
+    NSMutableDictionary *_lastDICOMProbeTime;
     NSMutableSet *_bonjourHeartbeatInFlight;
 
     BOOL dontListenToSourcesChanges;
@@ -649,6 +650,7 @@ static void* const SearchDicomNodesContext = @"SearchDicomNodesContext";
         _bonjourSources = [[NSMutableArray alloc] init];
         _bonjourServices = [[NSMutableArray alloc] init];
         _bonjourHeartbeatFailureCounts = [[NSMutableDictionary alloc] init];
+        _lastDICOMProbeTime = [[NSMutableDictionary alloc] init];
         _bonjourHeartbeatInFlight = [[NSMutableSet alloc] init];
         _bonjourHeartbeatQueue = [[NSOperationQueue alloc] init];
         [_bonjourHeartbeatQueue setName:@"Horos Bonjour availability"];
@@ -683,6 +685,7 @@ static void* const SearchDicomNodesContext = @"SearchDicomNodesContext";
     [_bonjourServices release];
     [_bonjourHeartbeatQueue release];
     [_bonjourHeartbeatFailureCounts release];
+    [_lastDICOMProbeTime release];
     [_bonjourHeartbeatInFlight release];
 
     _browser = nil;
@@ -869,7 +872,10 @@ static void* const SearchDicomNodesContext = @"SearchDicomNodesContext";
 {
     NSString *key = [self _bonjourHeartbeatKeyForSource:source];
     if ([key length])
+    {
         [_bonjourHeartbeatFailureCounts removeObjectForKey:key];
+        [_lastDICOMProbeTime removeObjectForKey:key];
+    }
 }
 
 -(void)_applyBonjourHeartbeatResult:(BOOL)available source:(DataNodeIdentifier*)source key:(NSString*)key
@@ -945,6 +951,17 @@ static void* const SearchDicomNodesContext = @"SearchDicomNodesContext";
     if (!probeInfo || [_bonjourHeartbeatInFlight containsObject:key])
         return;
 
+    // Bonjour can report several interfaces for one listener in a burst.
+    // Give the listener time to start before counting a second failed echo.
+    if ([[probeInfo objectForKey:@"DICOM"] boolValue])
+    {
+        NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+        NSNumber *lastProbe = [_lastDICOMProbeTime objectForKey:key];
+        if (lastProbe && now - lastProbe.doubleValue < HorosBonjourHeartbeatTimeout)
+            return;
+        [_lastDICOMProbeTime setObject:@(now) forKey:key];
+    }
+
     [_bonjourHeartbeatInFlight addObject:key];
     BrowserSourcesHelper *helper = self;
     NSBlockOperation *operation = [NSBlockOperation blockOperationWithBlock:^{
@@ -953,6 +970,12 @@ static void* const SearchDicomNodesContext = @"SearchDicomNodesContext";
             BOOL available = [helper _runBonjourHeartbeatProbe:probeInfo];
             [[NSOperationQueue mainQueue] addOperationWithBlock:^{
                 [helper->_bonjourHeartbeatInFlight removeObject:key];
+                if ([probeInfo objectForKey:@"DICOM"] && ![probeInfo isEqual:[helper _bonjourHeartbeatProbeInfoForSource:source]])
+                {
+                    [helper->_lastDICOMProbeTime removeObjectForKey:key];
+                    [helper _verifyBonjourSource:source];
+                    return;
+                }
                 [helper _applyBonjourHeartbeatResult:available source:source key:key];
             }];
         }
@@ -1483,6 +1506,14 @@ static void* const SearchDicomNodesContext = @"SearchDicomNodesContext";
                     [source isKindOfClass:[PhoneVolumeRenderNodeIdentifier class]] ||
                     ([source isKindOfClass:[DicomNodeIdentifier class]] && [[NSUserDefaults standardUserDefaults] boolForKey:@"searchDICOMBonjour"])) {
 
+                    // Once hidden, a new TXT/interface event alone cannot
+                    // establish availability. A successful echo restores it.
+                    if ([source isKindOfClass:[DicomNodeIdentifier class]] &&
+                        [[_bonjourHeartbeatFailureCounts objectForKey:[self _bonjourHeartbeatKeyForSource:source]] integerValue] >= HorosBonjourHeartbeatFailureLimit)
+                    {
+                        [self _verifyBonjourSource:source];
+                        return;
+                    }
                     source.detected = YES;
                     if (![_browser.sources.content containsObject:source])
                     {
